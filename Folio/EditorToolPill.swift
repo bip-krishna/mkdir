@@ -8,6 +8,7 @@ struct EditorToolPill: View {
     @Binding var zoom: CGFloat
     @Binding var stock: Stock
     let isPDF: Bool
+    let pencilSetting: Binding<Bool>?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showsInspector = false
@@ -131,6 +132,12 @@ struct EditorToolPill: View {
             }
 
             Menu {
+                #if os(iOS)
+                if let pencilSetting {
+                    Toggle("Write with Apple Pencil", systemImage: "applepencil", isOn: pencilSetting)
+                        .disabled(UIPencilInteraction.prefersPencilOnlyDrawing)
+                }
+                #endif
                 Picker("Page zoom", selection: $zoom) {
                     Text("Fit width").tag(CGFloat(1))
                     Text("150%").tag(CGFloat(1.5))

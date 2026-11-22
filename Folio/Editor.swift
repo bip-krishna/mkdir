@@ -12,6 +12,29 @@ struct Editor: View {
     @State private var pageIndex = 0
     @State private var tool = Tool.pen
     private var inkPreferences = InkPreferences()
+    #if os(iOS)
+    @AppStorage("pencilOnlyWriting") private var pencilOnlyWriting = false
+    @State private var systemPencilOnly = UIPencilInteraction.prefersPencilOnlyDrawing
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
+
+    private var pencilWriting: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad && (pencilOnlyWriting || systemPencilOnly)
+        #else
+        false
+        #endif
+    }
+
+    private var pencilSetting: Binding<Bool>? {
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return Binding(get: { pencilWriting }, set: { pencilOnlyWriting = $0 })
+        #else
+        nil
+        #endif
+    }
+
     @State private var zoom: CGFloat = 1
     @State private var draft: Mark?
     @State private var selectedInk: Set<UUID> = []
@@ -58,6 +81,9 @@ struct Editor: View {
         #if os(iOS)
         // Keep the edge of the drawing surface available for pen strokes.
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { systemPencilOnly = UIPencilInteraction.prefersPencilOnlyDrawing }
+        }
         #endif
         .onAppear {
             if book.pages.contains(where: { $0.pdfPage != nil }) {
@@ -233,7 +259,7 @@ struct Editor: View {
                     #if os(iOS)
                     WritingPage(page: visible, source: background)
                     NativeInkCanvas(pageID: page.id, pageSize: page.size, scale: width / page.size.width,
-                                    tool: tool, pigment: pigment.wrappedValue,
+                                    pencilOnly: pencilWriting, tool: tool, pigment: pigment.wrappedValue,
                                     nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
                                     onCommit: addNativeMark)
                         .id(page.id)
@@ -260,7 +286,7 @@ struct Editor: View {
                         }
                     } else if tool == .lasso {
                         InkLasso(marks: page.ink ?? [], pageSize: page.size, scale: width / page.size.width,
-                                 selected: $selectedInk, move: moveSelection)
+                                 pencilOnly: pencilWriting, selected: $selectedInk, move: moveSelection)
                             .id(page.id)
                     } else if tool == .erase {
                         pointInput(width: width)
@@ -274,12 +300,24 @@ struct Editor: View {
                         Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
                     }
                     .padding(14).frame(minWidth: area.size.width)
+                    #if os(iOS)
+                    .background {
+                        if pencilWriting && tool != .text {
+                            PencilPagePan { direction in
+                                let next = pageIndex + direction
+                                guard book.pages.indices.contains(next) else { return false }
+                                select(next)
+                                return true
+                            }
+                        }
+                    }
+                    #endif
             }
-                .scrollDisabled(tool != .hand && tool != .text)
+                .scrollDisabled(!pencilWriting && tool != .hand && tool != .text)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
-                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil)
+                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil, pencilSetting: pencilSetting)
                         if tool == .text { textInstructions }
                         if tool == .lasso { selectionControls }
                     }
@@ -336,7 +374,7 @@ struct Editor: View {
     }
 
     private func pointInput(width: CGFloat) -> some View {
-        InkInput(move: { sample($0, scale: page.size.width / width) }, finish: finish)
+        InkInput(pencilOnly: pencilWriting, move: { sample($0, scale: page.size.width / width) }, finish: finish)
             .id(tool)
             .modifier(DrawingSurface(page: page))
     }

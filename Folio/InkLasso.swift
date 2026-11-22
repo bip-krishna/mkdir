@@ -61,9 +61,11 @@ struct InkLasso: View {
     let marks: [Mark]
     let pageSize: CGSize
     let scale: CGFloat
+    let pencilOnly: Bool
     @Binding var selected: Set<UUID>
     let move: (CGSize) -> Void
 
+    @State private var startPoint: CGPoint?
     @State private var trace: [CGPoint] = []
     @State private var translation: CGSize?
 
@@ -94,24 +96,31 @@ struct InkLasso: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-            let start = CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale)
-            if trace.isEmpty && touchBounds.contains(start) {
-                let proposed = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
-                translation = InkSelection.translation(proposed, for: bounds, in: pageSize)
-            } else {
-                let point = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
-                if trace.isEmpty { trace = [start] }
-                if let last = trace.last, hypot(point.x - last.x, point.y - last.y) * scale >= 2 {
-                    trace.append(point)
+        .overlay {
+            InkInput(pencilOnly: pencilOnly, move: { samples in
+                for sample in samples {
+                    let point = sample.pagePoint(scale: 1 / scale)
+                    let start = startPoint ?? point
+                    if startPoint == nil { startPoint = start }
+                    if touchBounds.contains(start) {
+                        let proposed = CGSize(width: point.x - start.x, height: point.y - start.y)
+                        translation = InkSelection.translation(proposed, for: bounds, in: pageSize)
+                    } else if let last = trace.last {
+                        if hypot(point.x - last.x, point.y - last.y) * scale >= 2 { trace.append(point) }
+                    } else {
+                        trace = [start]
+                    }
                 }
-            }
-        }.onEnded { _ in
-            if let translation { move(translation) }
-            else { selected = InkSelection.enclosed(marks, by: trace, tapRadius: 8 / scale) }
-            self.translation = nil
-            trace = []
-        })
+            }, finish: { accepted in
+                if accepted {
+                    if let translation { move(translation) }
+                    else { selected = InkSelection.enclosed(marks, by: trace, tapRadius: 8 / scale) }
+                }
+                translation = nil
+                startPoint = nil
+                trace = []
+            })
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Select handwriting on page")
         .accessibilityIdentifier("lassoCanvas")

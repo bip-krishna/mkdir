@@ -6,6 +6,7 @@ struct NativeInkCanvas: UIViewRepresentable {
     let pageID: UUID
     let pageSize: CGSize
     let scale: CGFloat
+    let pencilOnly: Bool
     let tool: Tool
     let pigment: Pigment
     let nib: CGFloat
@@ -36,7 +37,6 @@ struct NativeInkCanvas: UIViewRepresentable {
     func updateUIView(_ canvas: Canvas, context: Context) {
         let coordinator = context.coordinator
         coordinator.onCommit = onCommit
-        let pencilOnly = canvas.traitCollection.userInterfaceIdiom == .pad && UIPencilInteraction.prefersPencilOnlyDrawing
         let policy: PKCanvasViewDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
         if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
         if canvas.pageSize != pageSize || canvas.zoomScale != scale {

@@ -4,12 +4,14 @@ import SwiftUI
 import UIKit
 
 struct InkInput: UIViewRepresentable {
+    let pencilOnly: Bool
     var move: ([InkSample]) -> Void
     var finish: (Bool) -> Void
 
     func makeUIView(context: Context) -> TouchView { TouchView() }
 
     func updateUIView(_ view: TouchView, context: Context) {
+        view.pencilOnly = pencilOnly
         view.move = move
         view.finish = finish
     }
@@ -17,6 +19,7 @@ struct InkInput: UIViewRepresentable {
     final class TouchView: UIView {
         var move: (([InkSample]) -> Void)?
         var finish: ((Bool) -> Void)?
+        var pencilOnly = false
         private var tracking: UITouch?
 
         override init(frame: CGRect) {
@@ -39,7 +42,7 @@ struct InkInput: UIViewRepresentable {
                 tracking = pencil
             } else if tracking == nil {
                 tracking = touches.first {
-                    $0.type != .direct || traitCollection.userInterfaceIdiom != .pad || !UIPencilInteraction.prefersPencilOnlyDrawing
+                    !pencilOnly || $0.type != .direct
                 }
             }
             guard let tracking, touches.contains(tracking) else { return }
@@ -67,6 +70,7 @@ struct InkInput: UIViewRepresentable {
 }
 #else
 struct InkInput: View {
+    let pencilOnly: Bool
     var move: ([InkSample]) -> Void
     var finish: (Bool) -> Void
 
