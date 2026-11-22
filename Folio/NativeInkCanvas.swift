@@ -12,6 +12,7 @@ struct NativeInkCanvas: UIViewRepresentable {
     let nib: CGFloat
     let penTip: InkPenTip
     var onCommit: (UUID, Mark) -> Void
+    var onFingerTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(pageID: pageID, onCommit: onCommit)
@@ -20,6 +21,11 @@ struct NativeInkCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> Canvas {
         let canvas = Canvas()
         canvas.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: canvas, action: #selector(Canvas.tapped(_:)))
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        tap.cancelsTouchesInView = false
+        canvas.addGestureRecognizer(tap)
+        canvas.graphTap = tap
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.overrideUserInterfaceStyle = .light
@@ -35,6 +41,8 @@ struct NativeInkCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ canvas: Canvas, context: Context) {
+        canvas.onFingerTap = onFingerTap
+        canvas.graphTap?.isEnabled = pencilOnly && tool == .pen
         let coordinator = context.coordinator
         coordinator.onCommit = onCommit
         let policy: PKCanvasViewDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
@@ -56,6 +64,12 @@ struct NativeInkCanvas: UIViewRepresentable {
     }
 
     final class Canvas: PKCanvasView {
+        weak var graphTap: UITapGestureRecognizer?
+        var onFingerTap: ((CGPoint) -> Void)?
+        @objc func tapped(_ tap: UITapGestureRecognizer) {
+            let point = tap.location(in: self)
+            onFingerTap?(CGPoint(x: point.x / zoomScale, y: point.y / zoomScale))
+        }
         var pageSize = CGSize.zero
         // The notebook owns the undo stack for ink, erasing and typed text.
         override var undoManager: UndoManager? { nil }

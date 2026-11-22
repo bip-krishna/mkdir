@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 struct MathPrompt: Identifiable {
@@ -10,6 +9,7 @@ struct MathPrompt: Identifiable {
     var answerInserted = false
     var graphInserted = false
     var linkedRevision: UUID? = nil
+    var alternatives: [String] = []
 
     var endsInEquals: Bool {
         (row.hasEquals && row.rightSide.isEmpty) ||
@@ -30,6 +30,7 @@ enum MathInsertion {
 }
 
 struct MathReview: View {
+    let alternatives: [String]
     let updating: Bool
     let insert: (MathInsertion) -> Bool
     @Environment(\.dismiss) private var dismiss
@@ -37,9 +38,10 @@ struct MathReview: View {
     @State private var limit: Double
     @State private var noRoom = false
 
-    init(input: String, updating: Bool = false, limit: Double = 10, insert: @escaping (MathInsertion) -> Bool) {
+    init(input: String, alternatives: [String] = [], updating: Bool = false, limit: Double = 10, insert: @escaping (MathInsertion) -> Bool) {
         _expression = State(initialValue: input)
         _limit = State(initialValue: limit)
+        self.alternatives = alternatives
         self.updating = updating
         self.insert = insert
     }
@@ -53,15 +55,27 @@ struct MathReview: View {
                 Button("Cancel") { dismiss() }.accessibilityIdentifier("cancelMath")
             }
             TextField("Expression", text: $expression, prompt: Text("2x + 3 = 11 or y = x²"))
-                .font(.system(.title3, design: .monospaced))
+                .font(FolioStyle.display(22))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("mathExpression")
+            if !alternatives.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(alternatives, id: \.self) { reading in
+                            Button(reading) { expression = reading }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel("Use reading " + reading)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let answer = math?.answer {
                         Text(math?.isEquation == true ? answer : "= " + answer)
-                            .font(.system(.title2, design: .monospaced).weight(.semibold))
+                            .font(FolioStyle.display(25))
                             .accessibilityIdentifier("mathAnswer")
                         if !updating {
                             Button("Write answer on page", systemImage: "pencil.line") {
@@ -109,34 +123,13 @@ struct MathReview: View {
 
     private func plotControls(_ plot: MathPlot) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(plot.function.title).font(.system(.subheadline, design: .monospaced))
+            Text(plot.function.displayTitle).font(FolioStyle.display(22))
                 .accessibilityIdentifier("mathPlotExpression")
             if plot.function.usesResidual {
-                Text("A solution is an x-intercept.").font(.caption).foregroundStyle(FolioStyle.muted)
+                Text("Solutions lie on the horizontal axis.").font(.caption).foregroundStyle(FolioStyle.muted)
             }
-            Picker("Axis range", selection: $limit) {
-                Text("±5").tag(5.0)
-                Text("±10").tag(10.0)
-                Text("±20").tag(20.0)
-            }
-            .pickerStyle(.segmented)
-            if plot.segments.isEmpty {
-                Text("No part of this curve is visible in the selected range.").font(.caption)
-            } else {
-                Chart {
-                    RuleMark(x: .value("x", 0)).foregroundStyle(FolioStyle.muted.opacity(0.55))
-                    RuleMark(y: .value("y", 0)).foregroundStyle(FolioStyle.muted.opacity(0.55))
-                    ForEach(plot.segments.indices, id: \.self) { series in
-                        ForEach(plot.segments[series], id: \.x) { point in
-                            graphPoint(point, segment: series)
-                        }
-                    }
-                }
-                .chartXScale(domain: -plot.limit...plot.limit)
-                .chartYScale(domain: -plot.limit...plot.limit)
-                .frame(height: 185)
-                .accessibilityLabel("Graph of \(plot.function.title)")
-            }
+            PlotPaper(function: plot.function, dark: false, limit: $limit)
+                .frame(maxWidth: 330)
             if !updating {
                 Button("Plot on page", systemImage: "chart.xyaxis.line") {
                     finish(.plot(input: expression, limit: plot.limit))
@@ -147,15 +140,6 @@ struct MathReview: View {
             }
         }
         .onChange(of: limit) { _, _ in noRoom = false }
-    }
-
-    private func graphPoint(_ point: CGPoint, segment: Int) -> some ChartContent {
-        let horizontal = PlottableValue.value("x", Double(point.x))
-        let vertical = PlottableValue.value("y", Double(point.y))
-        let series = PlottableValue.value("Segment", String(segment))
-        return LineMark(x: horizontal, y: vertical, series: series)
-            .foregroundStyle(Color(cgColor: Pigment.ocean.color))
-            .lineStyle(StrokeStyle(lineWidth: 2.4, lineCap: .round))
     }
 
     private func finish(_ action: MathInsertion) {

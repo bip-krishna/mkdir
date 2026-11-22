@@ -1,0 +1,132 @@
+import SwiftUI
+
+enum PlotScale {
+    static let levels: [Double] = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
+
+    static func nearest(_ value: Double) -> Double {
+        levels.min { abs(log($0 / value)) < abs(log($1 / value)) } ?? 10
+    }
+}
+
+struct InspectedPlot: Identifiable {
+    let id: UUID
+    let pageID: UUID
+    let revision: UUID
+    let function: MathFunction
+    let limit: Double
+    let dark: Bool
+}
+
+struct PlotInspector: View {
+    let snapshot: InspectedPlot
+    let save: (Double) -> Bool
+    @State private var limit: Double
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(snapshot: InspectedPlot, save: @escaping (Double) -> Bool) {
+        self.snapshot = snapshot
+        self.save = save
+        _limit = State(initialValue: snapshot.limit)
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Button("Done") {
+                    if save(limit) { dismiss() } else { failed = true }
+                }
+                .buttonStyle(.borderedProminent).tint(FolioStyle.accent).foregroundStyle(.white)
+                .accessibilityIdentifier("savePlotZoom")
+            }
+            Text(snapshot.function.displayTitle)
+                .font(FolioStyle.display(29))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 22).padding(.vertical, 6)
+                .background { FolioTape().fill(FolioStyle.mint) }
+            PlotPaper(function: snapshot.function, dark: snapshot.dark, limit: $limit)
+            if failed {
+                Text("The graph changed or there is too little room. Reopen it to try again.")
+                    .foregroundStyle(FolioStyle.accent).font(.caption)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        .frame(minWidth: 370, idealWidth: 490, minHeight: 420, idealHeight: 520)
+        #endif
+        .background(FolioStyle.cream)
+        .foregroundStyle(FolioStyle.ink)
+        .presentationDetents([.large])
+    }
+}
+
+extension MathFunction {
+    var displayTitle: String {
+        title.replacingOccurrences(of: #"\^2(?![0-9.])"#, with: "²", options: .regularExpression)
+            .replacingOccurrences(of: #"\^3(?![0-9.])"#, with: "³", options: .regularExpression)
+            .replacingOccurrences(of: "*", with: " · ")
+            .replacingOccurrences(of: "-", with: "−")
+    }
+}
+
+struct PlotPaper: View {
+    let function: MathFunction
+    let dark: Bool
+    @Binding var limit: Double
+    @State private var pinchStart: Double?
+
+    var body: some View {
+        let plot = MathPlot(function: function, limit: limit)
+        let side: CGFloat = 240
+        let strokes = plot.strokes(side: side, dark: dark)
+        let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -12, dy: -12)
+        VStack(spacing: 12) {
+            Canvas { context, size in
+                let scale = min(size.width / bounds.width, size.height / bounds.height)
+                context.translateBy(x: (size.width - bounds.width * scale) / 2,
+                                    y: (size.height - bounds.height * scale) / 2)
+                context.scaleBy(x: scale, y: scale)
+                context.translateBy(x: -bounds.minX, y: -bounds.minY)
+                context.withCGContext { cg in
+                    for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .background(dark ? FolioStyle.ink : FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FolioStyle.line) }
+            .contentShape(Rectangle())
+            .gesture(MagnificationGesture().onChanged { value in
+                let initial = pinchStart ?? limit
+                pinchStart = initial
+                limit = PlotScale.nearest(initial / Double(value))
+            }.onEnded { _ in pinchStart = nil })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Graph of " + function.displayTitle)
+            if plot.segments.isEmpty {
+                Text("Curve outside this range").font(.caption)
+            }
+            HStack(spacing: 10) {
+                zoomButton("minus", label: "Zoom out", value: PlotScale.levels.first { $0 > limit })
+                Text("±" + MathCalculation.format(limit))
+                    .font(FolioStyle.display(21)).frame(minWidth: 56)
+                    .accessibilityLabel("Axis range ±" + MathCalculation.format(limit))
+                    .accessibilityIdentifier("plotRange")
+                zoomButton("plus", label: "Zoom in", value: PlotScale.levels.last { $0 < limit })
+            }
+            .padding(.horizontal, 6)
+            .background(FolioStyle.lavender.opacity(0.6), in: Capsule())
+        }
+    }
+
+    private func zoomButton(_ icon: String, label: String, value: Double?) -> some View {
+        Button { if let value { limit = value } } label: {
+            Image(systemName: icon).font(.headline).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain).disabled(value == nil).accessibilityLabel(label)
+    }
+}

@@ -26,11 +26,11 @@ extension Leaf {
         return placeMath(strokes, origins: beside ? [right, below] : [below], obstacles: mathObstacles, previousBounds: previousBounds)
     }
 
-    func mathGraph(_ plot: MathPlot, for row: MathInkRow, previousBounds: CGRect? = nil) -> [Mark]? {
-        guard !plot.segments.isEmpty else { return nil }
+    func mathGraph(_ plot: MathPlot, for row: MathInkRow, previousBounds: CGRect? = nil, legacyStyle: Bool = false) -> [Mark]? {
+        guard previousBounds != nil || !plot.segments.isEmpty else { return nil }
         let side = min(204, min(size.width, size.height) - 36)
         guard side >= 80 else { return nil }
-        let marks = plot.strokes(side: side, dark: stock == .midnight && pdfPage == nil)
+        let marks = plot.strokes(side: side, dark: stock == .midnight && pdfPage == nil, legacyStyle: legacyStyle)
         let obstacles = mathObstacles
         let preferred = CGPoint(x: max(15, min(row.bounds.minX + 10, size.width - side - 18)),
                                 y: row.bounds.maxY + 20)
@@ -69,8 +69,8 @@ extension Leaf {
     }
 }
 
-private extension MathPlot {
-    func strokes(side: CGFloat, dark: Bool) -> [Mark] {
+extension MathPlot {
+    func strokes(side: CGFloat, dark: Bool, legacyStyle: Bool = false) -> [Mark] {
         let axis: Pigment = dark ? .snow : .graphite
         let curve: Pigment = dark ? .sky : .ocean
         let middle = side / 2
@@ -86,15 +86,29 @@ private extension MathPlot {
             line([CGPoint(x: 0, y: middle), CGPoint(x: side, y: middle)], color: axis, width: 1.25),
             line([CGPoint(x: middle, y: 0), CGPoint(x: middle, y: side)], color: axis, width: 1.25)
         ]
+        if !legacyStyle {
+            let grid = Pigment(rawValue: dark ? "#424156" : "#DED6DE") ?? axis
+            var ruling: [Mark] = []
+            for fraction in [0.0, 0.25, 0.75, 1.0] {
+                let p = side * fraction
+                ruling.append(line([CGPoint(x: p, y: 0), CGPoint(x: p, y: side)], color: grid, width: 0.7))
+                ruling.append(line([CGPoint(x: 0, y: p), CGPoint(x: side, y: p)], color: grid, width: 0.7))
+            }
+            marks.insert(contentsOf: ruling, at: 0)
+        }
         for position in [CGFloat(0), side / 4, side * 3 / 4, side] {
             marks.append(line([CGPoint(x: position, y: middle - 3), CGPoint(x: position, y: middle + 3)], color: axis, width: 1.25))
             marks.append(line([CGPoint(x: middle - 3, y: position), CGPoint(x: middle + 3, y: position)], color: axis, width: 1.25))
         }
         let number = MathCalculation.format(limit)
+        let labelWidth = CGFloat(number.count) * captionSize * 0.9
+        let rightInset = legacyStyle ? 14 : max(14, labelWidth)
+        let topInset = legacyStyle ? 16 : max(16, labelWidth + 5)
+        let bottomInset = legacyStyle ? 19 : max(19, labelWidth + captionSize + 5)
         marks += caption("-" + number, x: 0, y: middle + 7)
-        marks += caption(number, x: side - 14, y: middle + 7)
-        marks += caption(number, x: middle - 16, y: 0)
-        marks += caption("-" + number, x: middle - 19, y: side - 7)
+        marks += caption(number, x: side - rightInset, y: middle + 7)
+        marks += caption(number, x: middle - topInset, y: 0)
+        marks += caption("-" + number, x: middle - bottomInset, y: side - 7)
         marks += caption(function.argument, x: side + 5, y: middle - 4)
         marks += caption(function.output, x: middle + 6, y: -5)
         marks += caption("0", x: middle + 5, y: middle + 7)

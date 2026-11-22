@@ -7,6 +7,7 @@ struct LiveMathLink: Identifiable, Codable, Sendable {
     var source: Set<UUID>
     var bounds: CGRect
     var expression: String
+    var recognitionAlternatives: [String]?
     var answer: Output?
     var graph: Output?
     var plotLimit = 10.0
@@ -111,6 +112,25 @@ extension Leaf {
         mathLinks = links.filter { $0.answer != nil || $0.graph != nil }
     }
 
+    mutating func setPlotLimit(_ limit: Double, for id: UUID, revision: UUID) -> Bool {
+        guard PlotScale.levels.contains(limit),
+              var link = mathLinks?.first(where: { $0.id == id && $0.revision == revision && $0.state == .current }),
+              let old = link.graph, !old.ids.isEmpty, let row = link.row(in: self),
+              let function = PageMath(link.expression)?.graph else { return false }
+        if limit == link.plotLimit { return true }
+        var page = self
+        page.ink?.removeAll { old.ids.contains($0.id) }
+        guard let strokes = page.mathGraph(MathPlot(function: function, limit: limit), for: row, previousBounds: old.bounds)
+        else { return false }
+        page.ink = (page.ink ?? []) + strokes
+        link.graph = .init(strokes)
+        link.plotLimit = limit
+        link.revision = UUID()
+        page.saveLink(link)
+        self = page
+        return true
+    }
+
     /// Both outputs are replaced in a single page write, without altering unrelated ink.
     mutating func refreshMath(id: UUID, revision: UUID, reading: MathReading) {
         guard var link = mathLinks?.first(where: { $0.id == id && $0.revision == revision }),
@@ -120,6 +140,7 @@ extension Leaf {
         link.answer?.ids = []
         link.graph?.ids = []
         link.expression = reading.input
+        link.recognitionAlternatives = reading.needsReview && !reading.alternatives.isEmpty ? reading.alternatives : nil
         link.state = .review
         if !reading.needsReview, let math = PageMath(reading.input) {
             var placed = true
@@ -190,7 +211,7 @@ extension Leaf {
                 }
                 if matched == nil, link.graph == nil, let function = math.graph {
                     for limit in [10.0, 5.0, 20.0] {
-                        if let plot = match(replay.mathGraph(MathPlot(function: function, limit: limit), for: row)) {
+                        if let plot = match(replay.mathGraph(MathPlot(function: function, limit: limit), for: row, legacyStyle: true)) {
                             matched = plot
                             link.graph = .init(plot)
                             link.plotLimit = limit

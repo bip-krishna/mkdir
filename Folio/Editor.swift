@@ -60,6 +60,7 @@ struct Editor: View {
     @AppStorage("automaticMathSuggestions") private var automaticMath = true
     @State private var mathWork: Task<Void, Never>?
     @State private var mathSuggestion: MathPrompt?
+    @State private var inspectedPlot: InspectedPlot?
     @State private var mathReview: MathPrompt?
     @State private var solvingSelection = false
 
@@ -179,9 +180,18 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
+        .sheet(item: $inspectedPlot) { snapshot in
+            PlotInspector(snapshot: snapshot) { limit in
+                guard let index = sheetIndex(id: snapshot.pageID) else { return false }
+                var leaf = sheet(at: index)
+                guard leaf.setPlotLimit(limit, for: snapshot.id, revision: snapshot.revision) else { return false }
+                if limit != snapshot.limit { commit(leaf, at: index) }
+                return true
+            }
+        }
         .sheet(item: $mathReview) { prompt in
             let link = book.pages.first { $0.id == prompt.pageID }?.link(for: prompt.row)
-            MathReview(input: prompt.input, updating: prompt.linkedRevision != nil, limit: link?.plotLimit ?? 10) {
+            MathReview(input: prompt.input, alternatives: prompt.alternatives, updating: prompt.linkedRevision != nil, limit: link?.plotLimit ?? 10) {
                 insertMath($0, for: prompt)
             }
         }
@@ -455,7 +465,9 @@ struct Editor: View {
             NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
                             pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
                             nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
-                            onCommit: addNativeMark)
+                            onCommit: addNativeMark, onFingerTap: { point in
+                                _ = inspectGraph(at: point, on: leaf)
+                            })
                 .id(leaf.id)
                 .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
                 .allowsHitTesting(tool.isInkTool)
@@ -493,10 +505,36 @@ struct Editor: View {
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
         .overlay(alignment: .topLeading) {
+            if tool == .hand || tool == .pen {
+                ForEach((leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }) { link in
+                    if let bounds = link.graph?.bounds {
+                        if tool == .hand {
+                            Button { inspect(link, on: leaf) } label: { Color.clear.contentShape(Rectangle()) }
+                                .buttonStyle(.plain)
+                                .frame(width: bounds.width * scale, height: bounds.height * scale)
+                                .offset(x: bounds.minX * scale, y: bounds.minY * scale)
+                                .accessibilityLabel("Explore graph of " + link.expression)
+                        }
+                        Button { inspect(link, on: leaf) } label: {
+                            Image(systemName: "plus.magnifyingglass")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(FolioStyle.ink)
+                                .padding(6).background(FolioStyle.mint, in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Zoom graph of " + link.expression)
+                        .accessibilityIdentifier("openPlotZoom")
+                        .offset(x: max(0, min(width - 44, bounds.maxX * scale - 44)),
+                                y: max(0, bounds.minY * scale))
+                    }
+                }
+            }
             ForEach((leaf.mathLinks ?? []).filter { $0.state == .review && !$0.source.isEmpty }) { link in
                 Button {
                     if let row = link.row(in: leaf) {
-                        mathReview = MathPrompt(pageID: leaf.id, row: row, input: link.expression, needsReview: true, linkedRevision: link.revision)
+                        mathReview = MathPrompt(pageID: leaf.id, row: row, input: link.expression, needsReview: true, linkedRevision: link.revision, alternatives: link.recognitionAlternatives ?? [])
                     }
                 } label: {
                     Label("Review math", systemImage: "pencil")
@@ -507,9 +545,8 @@ struct Editor: View {
                 .offset(x: max(0, min(width - 105, link.bounds.minX * scale)),
                         y: max(0, min(leaf.size.height * scale - 34, link.bounds.maxY * scale + 5)))
             }
-            if let prompt = mathSuggestion, prompt.pageID == leaf.id,
-               let math = PageMath(prompt.input) {
-                mathChip(prompt, math: math, size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
+            if let prompt = mathSuggestion, prompt.pageID == leaf.id {
+                mathChip(prompt, math: PageMath(prompt.input), size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
             }
         }
         .background {
@@ -600,9 +637,29 @@ struct Editor: View {
         }
     }
 
+    private func inspect(_ link: LiveMathLink, on leaf: Leaf) {
+        guard let function = PageMath(link.expression)?.graph else { return }
+        inspectedPlot = InspectedPlot(id: link.id, pageID: leaf.id, revision: link.revision, function: function,
+                                      limit: link.plotLimit, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
+    }
+
+    private func inspectGraph(at point: CGPoint, on leaf: Leaf) -> Bool {
+        guard tool == .pen || tool == .hand, let link = leaf.mathLinks?.last(where: {
+            $0.state == .current && $0.graph?.ids.isEmpty == false && $0.graph?.bounds.contains(point) == true
+        }) else { return false }
+        inspect(link, on: leaf)
+        return true
+    }
+
+    private func isGraphTap(_ mark: Mark, on leaf: Leaf) -> Bool {
+        let bounds = MathInkRow.bounds(of: [mark])
+        return bounds.width <= 3 && bounds.height <= 3 && inspectGraph(at: CGPoint(x: bounds.midX, y: bounds.midY), on: leaf)
+    }
+
     private func addNativeMark(to pageID: UUID, mark: Mark) {
         guard let index = sheetIndex(id: pageID) else { return }
         var leaf = sheet(at: index)
+        if isGraphTap(mark, on: leaf) { return }
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
         commitInk(leaf, at: index)
@@ -647,23 +704,23 @@ struct Editor: View {
             solvingSelection = false
             guard let index = sheetIndex(id: pageID),
                   row.isPresent(in: sheet(at: index).ink ?? []) else { return }
-            let prompt = MathPrompt(pageID: pageID, row: row, input: reading.input, needsReview: reading.needsReview)
+            let prompt = MathPrompt(pageID: pageID, row: row, input: reading.input, needsReview: reading.needsReview, alternatives: reading.alternatives)
             if reviewing { mathReview = prompt }
-            else if PageMath(reading.input) != nil { mathSuggestion = prompt }
+            else if PageMath(reading.input) != nil || !row.rightSide.isEmpty { mathSuggestion = prompt }
         }
     }
 
-    private func mathChip(_ prompt: MathPrompt, math: PageMath, size: CGSize, scale: CGFloat) -> some View {
+    private func mathChip(_ prompt: MathPrompt, math: PageMath?, size: CGSize, scale: CGFloat) -> some View {
         let edge = prompt.row.bounds.maxX * scale
         let fitsRight = edge + 232 < size.width
         return HStack(spacing: 9) {
-            if prompt.needsReview {
+            if prompt.needsReview || math == nil {
                 Button { mathReview = prompt } label: {
                     Label("Review math", systemImage: "equal.circle")
                 }
                 .accessibilityHint("Read as \(prompt.input)")
                 .accessibilityIdentifier("insertHandwrittenMath")
-            } else {
+            } else if let math {
                 if let answer = math.answer, !prompt.answerInserted {
                     Button {
                         if !insertMath(.answer(input: prompt.input), for: prompt) { mathReview = prompt }
@@ -830,6 +887,7 @@ struct Editor: View {
         if !erasures.isEmpty {
             next.ink?.removeAll { erasures.contains($0.id) }
         } else if let draft, !draft.points.isEmpty {
+            if isGraphTap(draft, on: next) { return }
             if next.ink == nil { next.ink = [] }
             next.ink?.append(draft)
         } else {

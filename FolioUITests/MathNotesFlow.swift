@@ -78,6 +78,50 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
     }
 
+    func testNamedHandwrittenPlotZoomsAndReopensAtSavedRange() throws {
+        let (app, paper) = try notebook()
+        // Two quick strokes for v, followed by a slanted capital T.
+        line(on: paper, 0.239, 0.315, 0.254, 0.347)
+        line(on: paper, 0.254, 0.347, 0.278, 0.314)
+        equals(on: paper, x: 0.299)
+        line(on: paper, 0.350, 0.312, 0.399, 0.310)
+        line(on: paper, 0.375, 0.312, 0.367, 0.349)
+
+        let plot = app.buttons["plotHandwrittenMath"]
+        let review = app.buttons["insertHandwrittenMath"]
+        let firstAction = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["plotHandwrittenMath", "insertHandwrittenMath"])).firstMatch
+        XCTAssertTrue(firstAction.waitForExistence(timeout: 12))
+        if plot.exists {
+            plot.tap()
+        } else {
+            review.tap()
+            let alternative = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "Use reading v *= *t")).firstMatch
+            if alternative.exists { alternative.tap() }
+            app.buttons["insertMathPlot"].tap()
+        }
+        XCTAssertTrue(waitForMath("Graph v = t", on: paper))
+        // Tap the graph itself with the pen tool still active.
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.422, dy: 0.50)).tap()
+        let zoomIn = app.buttons["Zoom in"]
+        XCTAssertTrue(zoomIn.waitForExistence(timeout: 5))
+        zoomIn.tap()
+        let range = app.staticTexts["plotRange"]
+        XCTAssertEqual(range.label, "Axis range ±5")
+        app.buttons["Zoom out"].tap()
+        XCTAssertEqual(range.label, "Axis range ±10")
+        zoomIn.tap()
+        capture("Zoomed handwritten graph", app: app)
+        app.buttons["savePlotZoom"].tap()
+
+        reopen(app)
+        app.buttons["openPlotZoom"].tap()
+        XCTAssertEqual(range.label, "Axis range ±5")
+        zoomIn.tap()
+        app.buttons["Cancel"].tap()
+        app.buttons["openPlotZoom"].tap()
+        XCTAssertEqual(range.label, "Axis range ±5")
+    }
+
     private func notebook() throws -> (XCUIApplication, XCUIElement) {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false

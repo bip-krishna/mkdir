@@ -49,6 +49,14 @@ struct LiveMathTests {
         page.ink?.append(line(50, 245, 10, 8))
         page.trackMathEdit(from: untouched)
         #expect(page.mathLinks?.first?.revision == fresh.revision)
+        let didResize = page.setPlotLimit(20, for: fresh.id, revision: fresh.revision)
+        #expect(didResize)
+        let resized = try #require(page.mathLinks?.first)
+        #expect(resized.answer?.ids == fresh.answer?.ids)
+        #expect(resized.graph?.ids != fresh.graph?.ids && resized.plotLimit == 20)
+        let usedStaleRevision = page.setPlotLimit(10, for: fresh.id, revision: fresh.revision)
+        #expect(!usedStaleRevision)
+        #expect(page.mathLinks?.first?.plotLimit == 20)
     }
 
     @Test func legacyInkMustMatchTheOriginalRendering() async throws {
