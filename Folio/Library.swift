@@ -23,6 +23,9 @@ struct Leaf: Identifiable, Codable {
     var id = UUID()
     var stock: Stock = .ruled
     var text = ""
+    // Earlier notebooks have no ink layer.
+    var ink: [Mark]?
+    var size: CGSize { CGSize(width: 612, height: 792) }
 }
 
 struct Book: Identifiable, Codable {
