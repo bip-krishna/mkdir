@@ -15,9 +15,9 @@ BE9CB54402785C419770B358 = { isa = XCBuildConfiguration; name = Debug; buildSett
 FA57A13C33F75D8C86EB722C = { isa = PBXFileSystemSynchronizedRootGroup; path = Folio; sourceTree = "<group>"; };
 B82CEAB6E819517CBC62FDC9 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Folio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 ECA8B8256AE853B49C242052 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-F615D91C8E7055AB969F1C37 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+F615D91C8E7055AB969F1C37 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (83F9A1BD995044D48B555A32); runOnlyForDeploymentPostprocessing = 0; };
 756C2545C74E57AAABEDFCA7 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-F96439247D615EBEB5279FD2 = { isa = PBXNativeTarget; buildConfigurationList = 8CDBC797D8355BF5AC0EDACF; buildPhases = (ECA8B8256AE853B49C242052, F615D91C8E7055AB969F1C37, 756C2545C74E57AAABEDFCA7); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (FA57A13C33F75D8C86EB722C); name = Folio; productName = Folio; productReference = B82CEAB6E819517CBC62FDC9; productType = "com.apple.product-type.application"; };
+F96439247D615EBEB5279FD2 = { isa = PBXNativeTarget; buildConfigurationList = 8CDBC797D8355BF5AC0EDACF; buildPhases = (ECA8B8256AE853B49C242052, F615D91C8E7055AB969F1C37, 756C2545C74E57AAABEDFCA7); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (FA57A13C33F75D8C86EB722C); packageProductDependencies = (735A0DAE21014B03A29D219A); name = Folio; productName = Folio; productReference = B82CEAB6E819517CBC62FDC9; productType = "com.apple.product-type.application"; };
 7CA7EA11D54E5373AE6D7CF8 = { isa = PBXFileSystemSynchronizedRootGroup; path = FolioTests; sourceTree = "<group>"; };
 70BBA26C3DB85090925DE607 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = FolioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 39863699D37B5F2CAF149C47 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -35,5 +35,8 @@ FB5D03B6370E54C8A9E88768 = { isa = PBXTargetDependency; target = F96439247D615EB
 51C9B8F00E445161B6B816F0 = { isa = PBXGroup; children = (B82CEAB6E819517CBC62FDC9, 70BBA26C3DB85090925DE607, BFDD91C4CB7858B09BE54214); name = Products; sourceTree = "<group>"; };
 8ECCDA557956FFDA7DA38DE0 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Drive.xcconfig; sourceTree = "<group>"; };
 57830895D2F956B5B724B280 = { isa = PBXGroup; children = (FA57A13C33F75D8C86EB722C, 7CA7EA11D54E5373AE6D7CF8, 5A6BFC3C04155DE1B3F94ECD, 8ECCDA557956FFDA7DA38DE0, 51C9B8F00E445161B6B816F0); sourceTree = "<group>"; };
-CF7106BDB3965085AA719760 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; }; buildConfigurationList = AD6DDBEF5EDF550C8DCA748F; developmentRegion = en; knownRegions = (en, Base); mainGroup = 57830895D2F956B5B724B280; productRefGroup = 51C9B8F00E445161B6B816F0; projectDirPath = ""; projectRoot = ""; targets = (F96439247D615EBEB5279FD2, EAFF3B69589E51129B36FF6A, 40995B1D20E950E092B7FF3F); };
+83F9A1BD995044D48B555A32 = { isa = PBXBuildFile; productRef = 735A0DAE21014B03A29D219A; };
+735A0DAE21014B03A29D219A = { isa = XCSwiftPackageProductDependency; package = B25552D1B18742E6BAE5EA1A; productName = Expression; };
+B25552D1B18742E6BAE5EA1A = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/nicklockwood/Expression.git"; requirement = { kind = exactVersion; version = 0.13.9; }; };
+CF7106BDB3965085AA719760 = { isa = PBXProject; packageReferences = (B25552D1B18742E6BAE5EA1A); attributes = { BuildIndependentTargetsInParallel = 1; }; buildConfigurationList = AD6DDBEF5EDF550C8DCA748F; developmentRegion = en; knownRegions = (en, Base); mainGroup = 57830895D2F956B5B724B280; productRefGroup = 51C9B8F00E445161B6B816F0; projectDirPath = ""; projectRoot = ""; targets = (F96439247D615EBEB5279FD2, EAFF3B69589E51129B36FF6A, 40995B1D20E950E092B7FF3F); };
 }; rootObject = CF7106BDB3965085AA719760; }

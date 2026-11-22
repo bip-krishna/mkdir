@@ -12,6 +12,7 @@ struct EditorToolPill: View {
     let supportsEndlessPaper: Bool
     let pencilSetting: Binding<Bool>?
     @Binding var pencilPalette: PencilPaletteRequest?
+    @Binding var automaticMath: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showsInspector = false
@@ -156,6 +157,7 @@ struct EditorToolPill: View {
                         .disabled(UIPencilInteraction.prefersPencilOnlyDrawing)
                 }
                 #endif
+                Toggle("Automatic math suggestions", systemImage: "equal.circle", isOn: $automaticMath)
                 Picker("Scrolling", selection: $scrolling) {
                     ForEach(PageScrolling.allCases.filter { supportsEndlessPaper || $0 != .endless }) { mode in
                         Text(mode.label).tag(mode)

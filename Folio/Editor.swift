@@ -51,6 +51,11 @@ struct Editor: View {
     @State private var textPage: UUID?
     @State private var typedInSession = false
     @State private var textIsFull = false
+    @AppStorage("automaticMathSuggestions") private var automaticMath = true
+    @State private var mathWork: Task<Void, Never>?
+    @State private var mathSuggestion: MathPrompt?
+    @State private var mathReview: MathPrompt?
+    @State private var solvingSelection = false
 
     private var sheetCount: Int { book.pages.count + (scrollMode == .endless ? unfilledPaper.count : 0) }
     private var page: Leaf { sheet(at: pageIndex) }
@@ -127,11 +132,17 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
+        .sheet(item: $mathReview) { prompt in
+            MathReview(input: prompt.input) { insertMath($0, for: prompt) }
+        }
         .onChange(of: tool) { _, _ in
             finish(true)
             clearSelection()
             endText()
+            cancelMath()
         }
+        .onChange(of: automaticMath) { _, _ in cancelMath() }
+        .onDisappear { cancelMath() }
     }
 
     private func titleBand(wide: Bool) -> some View {
@@ -369,7 +380,8 @@ struct Editor: View {
                     VStack(spacing: 0) {
                         EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
                                        zoom: $zoom, stock: paperStock, scrolling: scrolling, isPDF: page.pdfPage != nil,
-                                       supportsEndlessPaper: supportsEndlessPaper, pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
+                                       supportsEndlessPaper: supportsEndlessPaper, pencilSetting: pencilSetting,
+                                       pencilPalette: $pencilPalette, automaticMath: $automaticMath)
                         if tool == .text { textInstructions }
                         if tool == .lasso { selectionControls }
                     }
@@ -428,6 +440,12 @@ struct Editor: View {
         }
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
+        .overlay(alignment: .topLeading) {
+            if let prompt = mathSuggestion, prompt.pageID == leaf.id,
+               let answer = MathCalculation.result(for: prompt.input) {
+                mathChip(prompt, answer: answer, size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
+            }
+        }
         .background {
             if !endless {
                 Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
@@ -522,10 +540,101 @@ struct Editor: View {
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
         commit(leaf, at: index)
+        considerMath(on: leaf)
+    }
+
+    private func cancelMath() {
+        mathWork?.cancel()
+        mathWork = nil
+        mathSuggestion = nil
+        solvingSelection = false
+    }
+
+    private func considerMath(on leaf: Leaf) {
+        cancelMath()
+        guard automaticMath, tool == .pen, let marks = leaf.ink,
+              let row = MathInkRow.endingInEquals(marks) else { return }
+        readMath(row, pageID: leaf.id, reviewing: false)
+    }
+
+    private func solveSelection() {
+        guard let pageID = selectionPage, let index = sheetIndex(id: pageID),
+              let row = MathInkRow.selection((sheet(at: index).ink ?? []).filter { selectedInk.contains($0.id) })
+        else {
+            library.problem = "Select the Pencil strokes for one horizontal calculation."
+            return
+        }
+        cancelMath()
+        solvingSelection = true
+        readMath(row, pageID: pageID, reviewing: true)
+    }
+
+    private func readMath(_ row: MathInkRow, pageID: UUID, reviewing: Bool) {
+        mathWork = Task {
+            let reading = await MathHandwriting.read(row.expression)
+            guard !Task.isCancelled else { return }
+            solvingSelection = false
+            guard let index = sheetIndex(id: pageID),
+                  row.isPresent(in: sheet(at: index).ink ?? []) else { return }
+            let prompt = MathPrompt(pageID: pageID, row: row, input: reading.input, needsReview: reading.needsReview)
+            if reviewing { mathReview = prompt }
+            else if MathCalculation.result(for: reading.input) != nil { mathSuggestion = prompt }
+        }
+    }
+
+    private func mathChip(_ prompt: MathPrompt, answer: String, size: CGSize, scale: CGFloat) -> some View {
+        let edge = prompt.row.bounds.maxX * scale
+        let fitsRight = edge + 185 < size.width
+        return HStack(spacing: 9) {
+            Button {
+                if prompt.needsReview || !insertMath(prompt.input, for: prompt) { mathReview = prompt }
+            } label: {
+                Label(prompt.needsReview ? "Review math" : prompt.preview(answer: answer), systemImage: "equal.circle")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: 126)
+            }
+            .accessibilityLabel(prompt.needsReview ? "Review math" : "Insert result \(answer)")
+            .accessibilityHint("Read as \(prompt.input)")
+            .accessibilityIdentifier("insertHandwrittenMath")
+            if !prompt.needsReview {
+                Button {
+                    mathReview = prompt
+                } label: {
+                    Image(systemName: "pencil")
+                        .padding(.horizontal, 5)
+                }
+                .accessibilityLabel("Review recognized expression")
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(.caption, design: .rounded, weight: .semibold))
+        .padding(.horizontal, 9)
+        .frame(minHeight: 40)
+        .foregroundStyle(FolioStyle.ink)
+        .background(FolioStyle.mint, in: Capsule())
+        .overlay { Capsule().strokeBorder(FolioStyle.ink.opacity(0.35)) }
+        .fixedSize()
+        .offset(x: fitsRight ? edge + 8 : max(4, min(prompt.row.bounds.minX * scale, size.width - 185)),
+                y: max(4, min(size.height - 44, (fitsRight ? prompt.row.bounds.midY * scale - 20 : prompt.row.bounds.maxY * scale + 5))))
+    }
+
+    private func insertMath(_ expression: String, for prompt: MathPrompt) -> Bool {
+        guard let result = MathCalculation.result(for: expression), let index = sheetIndex(id: prompt.pageID) else { return false }
+        var leaf = sheet(at: index)
+        guard prompt.row.isPresent(in: leaf.ink ?? []),
+              let block = leaf.mathAnswer(result, for: prompt.row, afterEquals: prompt.appearsAfterEquals)
+        else { return false }
+        leaf.setText(block)
+        commit(leaf, at: index)
+        clearSelection()
+        cancelMath()
+        return true
     }
 
     private func selection(on leaf: Leaf) -> Binding<Set<UUID>> {
         Binding(get: { selectionPage == leaf.id ? selectedInk : [] }, set: { chosen in
+            cancelMath()
             selectionPage = leaf.id
             selectedInk = chosen
         })
@@ -543,12 +652,20 @@ struct Editor: View {
             } else {
                 Text("\(selectedInk.count) selected")
                 Spacer()
-                Button("Deselect") { clearSelection() }
+                if solvingSelection {
+                    ProgressView().controlSize(.small).accessibilityLabel("Reading handwriting")
+                } else {
+                    Button("Solve") {
+                        solveSelection()
+                    }.accessibilityLabel("Solve selected handwriting").accessibilityIdentifier("solveMath")
+                }
+                Button("Deselect") { clearSelection(); cancelMath() }
                 Button("Delete", role: .destructive) {
                     guard let index = sheetIndex(id: selectionPage) else { return }
                     var next = sheet(at: index)
                     next.ink?.removeAll { selectedInk.contains($0.id) }
                     clearSelection()
+                    cancelMath()
                     commit(next, at: index)
                 }
                 .accessibilityLabel("Delete selected ink")
@@ -562,6 +679,7 @@ struct Editor: View {
     private func moveSelection(_ offset: CGSize) {
         guard offset != .zero, !selectedInk.isEmpty,
               let index = sheetIndex(id: selectionPage) else { return }
+        cancelMath()
         var next = sheet(at: index)
         next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
         commit(next, at: index)
@@ -584,6 +702,7 @@ struct Editor: View {
             return
         }
         commit(next, at: index)
+        if draft != nil { considerMath(on: next) } else { cancelMath() }
     }
 
     private func commit(_ next: Leaf, at index: Int? = nil) {
@@ -606,6 +725,7 @@ struct Editor: View {
     }
 
     private func undo() {
+        cancelMath()
         guard let previous = undoStack.popLast(),
               let index = book.pages.firstIndex(where: { $0.id == previous.id }) else { return }
         redoStack.append(book.pages[index])
@@ -614,6 +734,7 @@ struct Editor: View {
     }
 
     private func redo() {
+        cancelMath()
         guard let next = redoStack.popLast(),
               let index = book.pages.firstIndex(where: { $0.id == next.id }) else { return }
         undoStack.append(book.pages[index])
@@ -631,6 +752,7 @@ struct Editor: View {
 
     private func select(_ index: Int) {
         guard (0..<sheetCount).contains(index) else { return }
+        cancelMath()
         finish(false)
         endText()
         clearSelection()
