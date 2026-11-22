@@ -26,6 +26,10 @@ enum PDFExchange {
     @concurrent static func readFile(_ url: URL) async throws -> ImportedPDF {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try decode(coordinatedRead(url), title: url.deletingPathExtension().lastPathComponent)
+    }
+
+    static func coordinatedRead(_ url: URL) throws -> Data {
         var coordinationError: NSError?
         var result: Result<Data, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, error: &coordinationError) { local in
@@ -33,7 +37,7 @@ enum PDFExchange {
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw PDFIssue.unreadable }
-        return try decode(result.get(), title: url.deletingPathExtension().lastPathComponent)
+        return try result.get()
     }
 
     static func decode(_ data: Data, title: String) throws -> ImportedPDF {
