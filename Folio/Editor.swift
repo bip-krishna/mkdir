@@ -27,47 +27,30 @@ struct Editor: View {
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 740
-            HStack(spacing: 0) {
-                if wide { pageRail.frame(width: 144); Divider() }
-                VStack(spacing: 0) {
-                    if let link = book.link {
-                        LinkedPDFBar(id: book.id, link: link)
-                        Divider()
+            VStack(spacing: 0) {
+                titleBand(wide: wide)
+                HStack(spacing: 0) {
+                    if wide {
+                        pageRail.frame(width: 144)
+                        Rectangle().fill(FolioStyle.line).frame(width: 1)
                     }
-                    tools
-                    if tool == .text {
-                        HStack {
-                            Text(textIsFull ? "This text fills the available space. Add a page to continue." :
-                                (activeText == nil ? "Tap the page to type or edit text." : "Editing text on page"))
-                                .font(.caption)
-                            Spacer()
-                            if activeText != nil {
-                                Button("Done") { endText() }.accessibilityIdentifier("finishTyping")
-                            }
-                        }.padding(.horizontal, 12).frame(minHeight: 32)
+                    VStack(spacing: 0) {
+                        if let link = book.link { LinkedPDFBar(id: book.id, link: link) }
+                        tools(labelled: proxy.size.width >= 850)
+                        if tool == .text { textInstructions }
+                        canvas
+                        pageControls(compact: proxy.size.width < 365)
                     }
-                    Divider()
-                    canvas
-                    Divider()
-                    HStack {
-                        Button { select(pageIndex - 1) } label: { Image(systemName: "chevron.left") }.disabled(pageIndex == 0).accessibilityLabel("Previous page")
-                        Text("Page \(pageIndex + 1) of \(book.pages.count)").font(.system(.caption, design: .monospaced))
-                        Button { select(pageIndex + 1) } label: { Image(systemName: "chevron.right") }.disabled(pageIndex + 1 >= book.pages.count).accessibilityLabel("Next page")
-                        Spacer()
-                        Button { appendPage() } label: { Label("Add page", systemImage: "plus") }.keyboardShortcut("n", modifiers: [.command, .option])
-                    }.buttonStyle(.borderless).padding(.horizontal, 16).frame(minHeight: 44)
                 }
             }
-        }.navigationTitle(book.title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        // A rightward pen stroke must reach the canvas instead of the navigation stack.
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: { Label("Notebooks", systemImage: "chevron.backward") }
-            }
         }
+        .foregroundStyle(FolioStyle.ink)
+        .background(FolioStyle.cream)
+        .navigationTitle("Folio")
+        .navigationBarBackButtonHidden(true)
+        #if os(iOS)
+        // Keep the edge of the drawing surface available for pen strokes.
+        .toolbar(.hidden, for: .navigationBar)
         #endif
         .onAppear {
             if book.pages.contains(where: { $0.pdfPage != nil }) {
@@ -75,7 +58,34 @@ struct Editor: View {
                 if source == nil { library.problem = PDFIssue.missingSource.localizedDescription }
             }
         }
-        .toolbar {
+        .fileExporter(isPresented: $choosingDestination, document: exportFile, contentType: .pdf, defaultFilename: book.title) { result in
+            exportFile = nil
+            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
+        }
+        .onChange(of: tool) { _, _ in endText() }
+    }
+
+    private func titleBand(wide: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { dismiss() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.backward")
+                    if wide { Text("Notebooks") }
+                }.padding(.horizontal, 12).frame(minWidth: 42, minHeight: 36)
+            }
+            .accessibilityLabel("Notebooks")
+            .help("Back to notebooks")
+            .buttonStyle(EditorPaperButton(color: FolioStyle.sheet))
+            .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
+            Text(book.title)
+                .font(FolioStyle.display(wide ? 25 : 21))
+                .lineLimit(1).truncationMode(.tail)
+                .padding(.horizontal, 20).padding(.vertical, 5)
+                .background { FolioTape().fill(book.cover.tint).rotationEffect(.degrees(-1.5)) }
+                .accessibilityAddTraits(.isHeader)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
             Button {
                 Task {
                     exporting = true
@@ -85,59 +95,162 @@ struct Editor: View {
                         choosingDestination = true
                     } catch { library.problem = error.localizedDescription }
                 }
-            } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }
-            .disabled(exporting).help("Export PDF").keyboardShortcut("e", modifiers: [.command, .shift])
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.arrow.up")
+                    if wide { Text("Export PDF") }
+                }.padding(.horizontal, 12).frame(minWidth: 42, minHeight: 36)
+            }.disabled(exporting).accessibilityLabel("Export PDF").help("Export PDF")
+                .buttonStyle(EditorPaperButton(color: FolioStyle.sheet))
+                .fixedSize(horizontal: true, vertical: false)
+                .keyboardShortcut("e", modifiers: [.command, .shift])
         }
-        .fileExporter(isPresented: $choosingDestination, document: exportFile, contentType: .pdf, defaultFilename: book.title) { result in
-            exportFile = nil
-            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
-        }
-        .onChange(of: tool) { _, _ in endText() }
+        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+        .padding(.horizontal, wide ? 22 : 12).padding(.vertical, 8)
+        .background(FolioStyle.cream.overlay { FolioGrid(spacing: 12) })
+        .overlay(alignment: .bottom) { Rectangle().fill(FolioStyle.line).frame(height: 1) }
     }
 
     private var pageRail: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Pages").font(.system(.headline, design: .serif))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Pages").font(FolioStyle.display(22))
+                    Spacer()
+                    Image(systemName: "rectangle.stack").font(.callout)
+                }.padding(.horizontal, 4)
                 ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, leaf in
+                    let selected = pageIndex == index
                     Button { select(index) } label: {
-                        VStack(spacing: 4) {
-                            PagePreview(page: leaf, source: leaf.pdfPage.flatMap { source?.page(at: $0) }).frame(width: 76, height: 98)
-                            Text("\(index + 1)").font(.caption.monospacedDigit())
-                        }.padding(6).frame(maxWidth: .infinity)
-                            .background(pageIndex == index ? Color.vermilion.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        VStack(spacing: 8) {
+                            PagePreview(page: leaf, source: leaf.pdfPage.flatMap { source?.page(at: $0) })
+                                .frame(width: 74, height: 90)
+                            HStack(spacing: 5) {
+                                if selected { Image(systemName: "bookmark.fill").font(.caption2) }
+                                Text("Page \(index + 1)").font(.system(.caption, design: .rounded).weight(.semibold))
+                            }
+                        }
+                        .padding(.vertical, 10).frame(maxWidth: .infinity)
+                        .background(selected ? FolioStyle.butter : FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? FolioStyle.ink : FolioStyle.line, lineWidth: selected ? 1.3 : 1) }
                     }.buttonStyle(.plain).accessibilityLabel("Page \(index + 1)")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-            }.padding(12)
+            }.padding(14)
         }
+        .background(FolioStyle.cream)
     }
 
-    private var tools: some View {
+    private var textInstructions: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.cursor").accessibilityHidden(true)
+            #if os(macOS)
+            let placement = "Click the page to type or edit text."
+            #else
+            let placement = "Tap the page to type or edit text."
+            #endif
+            Text(textIsFull ? "This text fills the available space. Add a page to continue." :
+                 (activeText == nil ? placement : "Editing text on page"))
+            Spacer(minLength: 0)
+            if activeText != nil {
+                Button { endText() } label: {
+                    Text("Done").padding(.horizontal, 8).frame(minHeight: 32)
+                }
+                    .accessibilityIdentifier("finishTyping")
+                    .buttonStyle(.plain).fontWeight(.bold)
+            }
+        }
+        .font(.system(.caption, design: .rounded))
+        .padding(.horizontal, 14).frame(minHeight: 32)
+        .background(FolioStyle.lavender.opacity(0.5))
+    }
+
+    private func tools(labelled: Bool) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 3) {
+            HStack(spacing: 2) {
                 ForEach(Tool.allCases, id: \.self) { item in
                     Button { tool = item } label: {
-                        Image(systemName: item.symbol).frame(width: 39, height: 40)
-                            .foregroundStyle(item == tool ? .white : .primary)
-                            .background(item == tool ? Color.vermilion : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    }.accessibilityLabel(item.rawValue.capitalized).help(item.rawValue.capitalized)
+                        HStack(spacing: 5) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 17, weight: .medium, design: .rounded))
+                            if labelled { Text(item.rawValue.capitalized).font(.system(.caption, design: .rounded).weight(.semibold)) }
+                        }
+                        .padding(.horizontal, labelled ? 9 : 0)
+                        .frame(minWidth: 36, minHeight: 34)
+                        .background(tool == item ? item.tabColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay {
+                            if tool == item { RoundedRectangle(cornerRadius: 9).strokeBorder(FolioStyle.ink, lineWidth: 1.2) }
+                        }
+                        .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(item.rawValue.capitalized)
+                    .accessibilityAddTraits(tool == item ? .isSelected : [])
+                    .help(item.rawValue.capitalized)
                 }
+                Rectangle().fill(FolioStyle.line).frame(width: 1, height: 20).padding(.horizontal, 2)
                 Menu {
                     Picker("Ink", selection: $pigment) { ForEach(Pigment.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
                     Picker("Pen width", selection: $nib) { Text("Fine").tag(CGFloat(1.3)); Text("Medium").tag(CGFloat(2.5)); Text("Broad").tag(CGFloat(5)) }
-                } label: { Circle().fill(Color(cgColor: pigment.color)).frame(width: 17, height: 17).padding(9) }
-                .accessibilityLabel("Ink settings").help("Ink settings")
-                Divider().frame(height: 20)
-                Button { undo() } label: { Image(systemName: "arrow.uturn.backward").padding(8) }.disabled(undoStack.isEmpty).keyboardShortcut("z").accessibilityLabel("Undo").help("Undo")
-                Button { redo() } label: { Image(systemName: "arrow.uturn.forward").padding(8) }.disabled(redoStack.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift]).accessibilityLabel("Redo").help("Redo")
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(Color(cgColor: pigment.color)).frame(width: 17, height: 17)
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    }.frame(minWidth: 40, minHeight: 40)
+                }.accessibilityLabel("Ink settings").help("Ink settings")
                 Menu {
                     Picker("Page zoom", selection: $zoom) { Text("Fit width").tag(CGFloat(1)); Text("150%").tag(CGFloat(1.5)); Text("200%").tag(CGFloat(2)) }
                     Picker("Paper", selection: Binding(get: { page.stock }, set: { var next = page; next.stock = $0; commit(next) })) {
                         ForEach(Stock.allCases) { Text($0.label).tag($0) }
                     }.disabled(page.pdfPage != nil)
-                } label: { Image(systemName: "slider.horizontal.3").padding(8) }.accessibilityLabel("Page settings").help("Paper and zoom")
-            }.buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 3)
+                } label: {
+                    Image(systemName: "slider.horizontal.3").frame(minWidth: 36, minHeight: 40)
+                }.accessibilityLabel("Page settings").help("Paper and zoom")
+            }
+            .menuStyle(.button).buttonStyle(.plain)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(FolioStyle.line) }
+            .padding(.horizontal, 10).padding(.vertical, 6)
         }
+        .frame(maxWidth: .infinity).background(FolioStyle.cream)
+    }
+
+    private func pageControls(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { select(pageIndex - 1) } label: {
+                    Image(systemName: "chevron.left").frame(width: 31, height: 34)
+                }.disabled(pageIndex == 0).accessibilityLabel("Previous page").help("Previous page")
+                Text("Page \(pageIndex + 1) of \(book.pages.count)")
+                    .font(.system(.caption, design: .rounded).weight(.semibold)).monospacedDigit()
+                    .lineLimit(1)
+                Button { select(pageIndex + 1) } label: {
+                    Image(systemName: "chevron.right").frame(width: 31, height: 34)
+                }.disabled(pageIndex + 1 >= book.pages.count).accessibilityLabel("Next page").help("Next page")
+            }
+            .background(FolioStyle.sheet, in: Capsule())
+            .overlay { Capsule().strokeBorder(FolioStyle.line) }
+            Spacer(minLength: 4)
+            Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 35, height: 40) }
+                .disabled(undoStack.isEmpty).keyboardShortcut("z").accessibilityLabel("Undo").help("Undo")
+            Button { redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 35, height: 40) }
+                .disabled(redoStack.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift]).accessibilityLabel("Redo").help("Redo")
+            Spacer(minLength: 4)
+            Button { appendPage() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                    if !compact { Text("Add page") }
+                }.padding(.horizontal, 12).frame(minWidth: 42, minHeight: 34)
+            }
+            .accessibilityLabel("Add page")
+            .buttonStyle(EditorPaperButton(color: FolioStyle.mint))
+            .keyboardShortcut("n", modifiers: [.command, .option])
+        }
+        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .background(FolioStyle.cream)
+        .overlay(alignment: .top) { Rectangle().fill(FolioStyle.line).frame(height: 1) }
     }
 
     private var canvas: some View {
@@ -168,10 +281,14 @@ struct Editor: View {
                             .accessibilityAddTraits(.isImage)
                             .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
                             .accessibilityIdentifier("pageCanvas")
+                            .accessibilityValue(page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page")
                     }
-                }.frame(width: width, height: height).shadow(color: .black.opacity(0.17), radius: 4, y: 2)
+                }.frame(width: width, height: height)
+                    .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
+                    .shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
                     .padding(14).frame(minWidth: area.size.width)
-            }.scrollDisabled(tool != .hand && tool != .text).background(Color.gray.opacity(0.16))
+            }.scrollDisabled(tool != .hand && tool != .text)
+                .background(FolioStyle.cream.overlay { FolioGrid() })
         }
     }
 
@@ -203,7 +320,7 @@ struct Editor: View {
         .id(block.id)
         .frame(width: min(area.width, max(56, used.width + 20)) * scale,
                height: min(area.height, used.height + 6) * scale)
-        .overlay { Rectangle().strokeBorder(Color.vermilion.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).allowsHitTesting(false) }
+        .overlay { Rectangle().strokeBorder(FolioStyle.accent.opacity(0.8), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).allowsHitTesting(false) }
         .offset(x: area.minX * scale, y: area.minY * scale)
     }
 
@@ -272,5 +389,28 @@ struct Editor: View {
     private func appendPage() {
         book.pages.append(Leaf(stock: page.stock))
         select(book.pages.count - 1)
+    }
+}
+
+private extension Tool {
+    var tabColor: Color {
+        switch self {
+        case .hand: FolioStyle.sky
+        case .pen: FolioStyle.blush
+        case .highlight: FolioStyle.butter
+        case .erase: FolioStyle.mint
+        case .text: FolioStyle.lavender
+        }
+    }
+}
+
+private struct EditorPaperButton: ButtonStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(color, in: Capsule())
+            .overlay { Capsule().strokeBorder(FolioStyle.ink.opacity(0.55), lineWidth: 1) }
+            .shadow(color: FolioStyle.ink.opacity(configuration.isPressed ? 0 : 0.14), radius: 0, y: 1.5)
+            .offset(y: configuration.isPressed ? 1 : 0)
     }
 }

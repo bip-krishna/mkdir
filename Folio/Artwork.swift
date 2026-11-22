@@ -1,11 +1,5 @@
 import SwiftUI
 
-extension Color {
-    static let parchment = Color(red: 0.972, green: 0.957, blue: 0.916)
-    static let graphite = Color(red: 0.17, green: 0.18, blue: 0.15)
-    static let vermilion = Color(red: 0.62, green: 0.24, blue: 0.14)
-}
-
 struct BookCover: View {
     let book: Book
     @Environment(\.dynamicTypeSize) private var typeSize
