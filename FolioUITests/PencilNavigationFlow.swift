@@ -60,27 +60,31 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertEqual(paper.label, "Drawing surface, 1 stroke")
     }
 
-    func testFingerPansZoomedPaperAndTurnsPagesWithPenSelected() throws {
+    func testFingerScrollsThroughPageBoundaryWithPenSelected() throws {
         let app = try notebook()
         app.buttons["Page settings"].tap()
         app.descendants(matching: .any)["Write with Apple Pencil"].firstMatch.tap()
         app.buttons["Add page"].tap()
-        let paper = app.descendants(matching: .any)["pageCanvas"].firstMatch
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.52))
-        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.76))
-        center.press(forDuration: 0.05, thenDragTo: lower)
+        let secondPage = app.descendants(matching: .any)["pageCanvas-2"].firstMatch
+        XCTAssertTrue(secondPage.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5))
+
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.23))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.82))
+        high.press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0)
         XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 5))
-        XCTAssertEqual(paper.label, "Drawing surface, 0 strokes")
+        let firstPage = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        XCTAssertEqual(firstPage.label, "Drawing surface, 0 strokes")
+        XCTAssertEqual(secondPage.label, "Drawing surface, 0 strokes")
+        XCTAssertEqual(secondPage.frame.minY - firstPage.frame.maxY, 14, accuracy: 2)
+        XCTAssertTrue(app.buttons["Pen"].isSelected)
 
         app.buttons["Page settings"].tap()
-        let zoom = app.descendants(matching: .any)["200%"].firstMatch
-        if !zoom.exists { app.descendants(matching: .any)["Page zoom"].firstMatch.tap() }
-        zoom.tap()
-        let originalY = paper.frame.minY
-        lower.press(forDuration: 0.05, thenDragTo: center)
+        app.descendants(matching: .any)["200%"].firstMatch.tap()
+        let y = firstPage.frame.minY
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertLessThan(firstPage.frame.minY, y - 30)
         XCTAssertTrue(app.buttons["Pen"].isSelected)
-        XCTAssertEqual(paper.label, "Drawing surface, 0 strokes")
-        XCTAssertLessThan(paper.frame.minY, originalY - 30)
     }
 }
 #endif

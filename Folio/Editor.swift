@@ -10,6 +10,8 @@ struct Editor: View {
     @State private var choosingDestination = false
     @State private var exporting = false
     @State private var pageIndex = 0
+    @State private var pageJump: UUID?
+    @Namespace private var paperViewport
     @State private var tool = Tool.pen
     @State private var pencilPalette: PencilPaletteRequest?
     private var inkPreferences = InkPreferences()
@@ -40,16 +42,27 @@ struct Editor: View {
     @State private var draft: Mark?
     @State private var selectedInk: Set<UUID> = []
     @State private var erasures: Set<UUID> = []
+    @State private var gesturePage: UUID?
+    @State private var selectionPage: UUID?
     @State private var undoStack: [Leaf] = []
     @State private var redoStack: [Leaf] = []
     @State private var activeText: PageText?
+    @State private var textPage: UUID?
     @State private var typedInSession = false
     @State private var textIsFull = false
 
     private var page: Leaf { book.pages[pageIndex] }
 
-    private var pigment: Binding<Pigment> {
-        inkPreferences.pigment(for: tool, darkPaper: page.stock == .midnight && page.pdfPage == nil)
+    private var scrollMode: PageScrolling { book.scrolling ?? (pencilWriting ? .continuous : .paged) }
+
+    private var scrolling: Binding<PageScrolling> {
+        Binding(get: { scrollMode }, set: { book.scrolling = $0 })
+    }
+
+    private var pigment: Binding<Pigment> { pigment(on: page) }
+
+    private func pigment(on leaf: Leaf) -> Binding<Pigment> {
+        inkPreferences.pigment(for: tool, darkPaper: leaf.stock == .midnight && leaf.pdfPage == nil)
     }
     private var nib: Binding<CGFloat> { inkPreferences.width(for: tool) }
 
@@ -98,7 +111,7 @@ struct Editor: View {
         }
         .onChange(of: tool) { _, _ in
             finish(true)
-            selectedInk.removeAll()
+            clearSelection()
             endText()
         }
     }
@@ -252,105 +265,151 @@ struct Editor: View {
     private var canvas: some View {
         GeometryReader { area in
             let width = max(40, min(area.size.width - 28, 760)) * zoom
-            let height = width * page.size.height / page.size.width
-            ScrollView([.horizontal, .vertical]) {
-                ZStack {
-                    let visible = visiblePage
-                    let background = page.pdfPage.flatMap { source?.page(at: $0) }
-                    #if os(iOS)
-                    WritingPage(page: visible, source: background)
-                    NativeInkCanvas(pageID: page.id, pageSize: page.size, scale: width / page.size.width,
-                                    pencilOnly: pencilWriting, tool: tool, pigment: pigment.wrappedValue,
-                                    nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
-                                    onCommit: addNativeMark)
-                        .id(page.id)
-                        .modifier(DrawingSurface(page: page))
-                        .allowsHitTesting(tool.isInkTool)
-                        .accessibilityHidden(!tool.isInkTool)
-                    #else
-                    PagePreview(page: visible, draft: draft, source: background)
-                    #endif
-                    if tool == .text {
-                        let scale = width / page.size.width
-                        ZStack(alignment: .topLeading) {
-                            Color.clear.contentShape(Rectangle())
-                                .gesture(SpatialTapGesture().onEnded { tap in
-                                    beginText(at: CGPoint(x: tap.location.x / scale, y: tap.location.y / scale))
-                                })
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("Place text on page").accessibilityIdentifier("textCanvas")
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { beginText(at: CGPoint(x: page.textMargin, y: page.textMargin)) }
-                            if let selected = activeText {
-                                inlineEditor(selected, scale: scale)
-                            }
-                        }
-                    } else if tool == .lasso {
-                        InkLasso(marks: page.ink ?? [], pageSize: page.size, scale: width / page.size.width,
-                                 pencilOnly: pencilWriting, selected: $selectedInk, move: moveSelection)
-                            .id(page.id)
-                    } else if tool == .erase {
-                        pointInput(width: width)
-                    }
-                    #if os(macOS)
-                    if tool.isInkTool { pointInput(width: width) }
-                    #endif
-                }.frame(width: width, height: height)
-                    .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
-                    .background {
-                        Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
-                    }
-                    .padding(14).frame(minWidth: area.size.width)
-                    #if os(iOS)
-                    .background {
-                        if pencilWriting && tool != .text && tool != .hand {
-                            PencilPagePan { direction in
-                                let next = pageIndex + direction
-                                guard book.pages.indices.contains(next) else { return false }
-                                select(next)
-                                return true
+            ScrollViewReader { reader in
+                ScrollView([.horizontal, .vertical]) {
+                    Group {
+                        if scrollMode == .paged {
+                            sheet(page, index: pageIndex, width: width)
+                        } else {
+                            LazyVStack(spacing: 14) {
+                                ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, leaf in
+                                    sheet(leaf, index: index, width: width)
+                                        .background {
+                                            GeometryReader { geometry in
+                                                Color.clear.preference(key: PageFrames.self, value: [
+                                                    index: geometry.frame(in: .named(paperViewport))
+                                                ])
+                                            }
+                                            .allowsHitTesting(false)
+                                        }
+                                        .id(leaf.id)
+                                }
                             }
                         }
                     }
+                    .padding(14)
+                    .frame(minWidth: area.size.width)
+                    #if os(iOS)
+                    .background {
+                        if pencilWriting && tool != .text && tool != .hand { FingerScroll() }
+                    }
                     #endif
-            }
+                }
+                .coordinateSpace(name: paperViewport)
+                .onPreferenceChange(PageFrames.self) { frames in
+                    let focus = area.size.height * 0.55
+                    func distance(_ frame: CGRect) -> CGFloat {
+                        max(0, frame.minY - focus, focus - frame.maxY)
+                    }
+                    let nearest = frames.min { distance($0.value) < distance($1.value) }
+                    if let index = nearest?.key, book.pages.indices.contains(index) { pageIndex = index }
+                }
+                .onChange(of: pageJump) { _, target in
+                    guard let target else { return }
+                    if scrollMode != .paged { reader.scrollTo(target, anchor: .topLeading) }
+                    pageJump = nil
+                }
+                .onChange(of: scrollMode) { _, mode in
+                    finish(false)
+                    clearSelection()
+                    endText()
+                    if mode != .paged { pageJump = page.id }
+                }
                 .scrollDisabled(!pencilWriting && tool != .hand && tool != .text)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
-                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil, pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
+                                       zoom: $zoom, stock: paperStock, scrolling: scrolling, isPDF: page.pdfPage != nil,
+                                       pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
                         if tool == .text { textInstructions }
                         if tool == .lasso { selectionControls }
                     }
                 }
                 .background(FolioStyle.cream.overlay { FolioGrid() })
+            }
         }
     }
 
-    private var visiblePage: Leaf {
-        guard !erasures.isEmpty || activeText != nil else { return page }
-        var visible = page
-        if !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
-        if var active = activeText { active.text = ""; visible.setText(active) }
+    private func sheet(_ leaf: Leaf, index: Int, width: CGFloat) -> some View {
+        let scale = width / leaf.size.width
+        return ZStack {
+            let visible = visiblePage(leaf)
+            let background = leaf.pdfPage.flatMap { source?.page(at: $0) }
+            #if os(iOS)
+            WritingPage(page: visible, source: background)
+            NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
+                            pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
+                            nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
+                            onCommit: addNativeMark)
+                .id(leaf.id)
+                .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
+                .allowsHitTesting(tool.isInkTool)
+                .accessibilityHidden(!tool.isInkTool)
+            #else
+            PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background)
+            #endif
+            if tool == .text {
+                ZStack(alignment: .topLeading) {
+                    Color.clear.contentShape(Rectangle())
+                        .gesture(SpatialTapGesture().onEnded { tap in
+                            beginText(at: CGPoint(x: tap.location.x / scale, y: tap.location.y / scale), on: leaf)
+                        })
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Place text on page").accessibilityIdentifier("textCanvas")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            beginText(at: CGPoint(x: leaf.textMargin, y: leaf.textMargin), on: leaf)
+                        }
+                    if textPage == leaf.id, let selected = activeText {
+                        inlineEditor(selected, on: leaf, scale: scale)
+                    }
+                }
+            } else if tool == .lasso {
+                InkLasso(marks: leaf.ink ?? [], pageSize: leaf.size, scale: scale, pencilOnly: pencilWriting,
+                         selected: selection(on: leaf), move: moveSelection)
+                    .id(leaf.id)
+            } else if tool == .erase {
+                pointInput(on: leaf, index: index, scale: scale)
+            }
+            #if os(macOS)
+            if tool.isInkTool { pointInput(on: leaf, index: index, scale: scale) }
+            #endif
+        }
+        .frame(width: width, height: leaf.size.height * scale)
+        .clipped()
+        .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
+        .background {
+            Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
+        }
+    }
+
+    private func visiblePage(_ leaf: Leaf) -> Leaf {
+        var visible = leaf
+        if gesturePage == leaf.id, !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
+        if textPage == leaf.id, var active = activeText {
+            active.text = ""
+            visible.setText(active)
+        }
         return visible
     }
 
-    private func inlineEditor(_ selected: PageText, scale: CGFloat) -> some View {
-        let block = page.allText.first { $0.id == selected.id } ?? selected
-        let area = page.textArea(for: block)
-        let used = page.occupiedArea(for: block)
-        return InlineTextInput(value: block.text, scale: scale, ink: page.textInk, accept: { value in
+    private func inlineEditor(_ selected: PageText, on leaf: Leaf, scale: CGFloat) -> some View {
+        let block = leaf.allText.first { $0.id == selected.id } ?? selected
+        let area = leaf.textArea(for: block)
+        let used = leaf.occupiedArea(for: block)
+        return InlineTextInput(value: block.text, scale: scale, ink: leaf.textInk, accept: { value in
             let fits = Paper.fits(value, in: area)
             textIsFull = !fits
             return fits
         }, changed: { value in
-            guard activeText?.id == block.id else { return }
+            guard textPage == leaf.id, activeText?.id == block.id,
+                  let index = book.pages.firstIndex(where: { $0.id == leaf.id }) else { return }
             var changed = block
             changed.text = value
-            var next = page
+            var next = book.pages[index]
             next.setText(changed)
-            if typedInSession { book.pages[pageIndex] = next }
-            else { commit(next); typedInSession = true }
+            if typedInSession { book.pages[index] = next }
+            else { commit(next, at: index); typedInSession = true }
         })
         .id(block.id)
         .frame(width: min(area.width, max(56, used.width + 20)) * scale,
@@ -359,9 +418,10 @@ struct Editor: View {
         .offset(x: area.minX * scale, y: area.minY * scale)
     }
 
-    private func beginText(at point: CGPoint) {
-        let block = page.textTarget(at: point)
-        if activeText?.id != block.id {
+    private func beginText(at point: CGPoint, on leaf: Leaf) {
+        let block = leaf.textTarget(at: point)
+        if textPage != leaf.id || activeText?.id != block.id {
+            textPage = leaf.id
             activeText = PageText(id: block.id, origin: block.origin)
             typedInSession = false
         }
@@ -369,26 +429,31 @@ struct Editor: View {
     }
 
     private func endText() {
+        textPage = nil
         activeText = nil
         typedInSession = false
         textIsFull = false
     }
 
-    private func pointInput(width: CGFloat) -> some View {
-        InkInput(pencilOnly: pencilWriting, move: { sample($0, scale: page.size.width / width) }, finish: finish)
-            .id(tool)
-            .modifier(DrawingSurface(page: page))
+    private func pointInput(on leaf: Leaf, index: Int, scale: CGFloat) -> some View {
+        InkInput(pencilOnly: pencilWriting, move: { sample($0, on: leaf, scale: 1 / scale) }, finish: { accepted in
+            if gesturePage == leaf.id { finish(accepted) }
+        })
+        .id(tool)
+        .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
     }
 
-    private func sample(_ samples: [InkSample], scale: CGFloat) {
+    private func sample(_ samples: [InkSample], on leaf: Leaf, scale: CGFloat) {
+        guard gesturePage == nil || gesturePage == leaf.id else { return }
+        gesturePage = leaf.id
         if tool == .erase {
             let points = samples.map { $0.pagePoint(scale: scale) }
-            for mark in page.ink ?? [] where mark.hits(any: points) {
+            for mark in leaf.ink ?? [] where mark.hits(any: points) {
                 erasures.insert(mark.id)
             }
         } else if tool.isInkTool {
             if draft == nil {
-                draft = Mark(points: [], pigment: pigment.wrappedValue, width: nib.wrappedValue, highlighted: tool == .highlight)
+                draft = Mark(points: [], pigment: pigment(on: leaf).wrappedValue, width: nib.wrappedValue, highlighted: tool == .highlight)
             }
             draft?.append(samples, scale: scale)
         }
@@ -399,7 +464,19 @@ struct Editor: View {
         var leaf = book.pages[index]
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
-        if index == pageIndex { commit(leaf) } else { book.pages[index] = leaf }
+        commit(leaf, at: index)
+    }
+
+    private func selection(on leaf: Leaf) -> Binding<Set<UUID>> {
+        Binding(get: { selectionPage == leaf.id ? selectedInk : [] }, set: { chosen in
+            selectionPage = leaf.id
+            selectedInk = chosen
+        })
+    }
+
+    private func clearSelection() {
+        selectionPage = nil
+        selectedInk.removeAll()
     }
 
     private var selectionControls: some View {
@@ -409,12 +486,13 @@ struct Editor: View {
             } else {
                 Text("\(selectedInk.count) selected")
                 Spacer()
-                Button("Deselect") { selectedInk.removeAll() }
+                Button("Deselect") { clearSelection() }
                 Button("Delete", role: .destructive) {
-                    var next = page
+                    guard let index = book.pages.firstIndex(where: { $0.id == selectionPage }) else { return }
+                    var next = book.pages[index]
                     next.ink?.removeAll { selectedInk.contains($0.id) }
-                    selectedInk.removeAll()
-                    commit(next)
+                    clearSelection()
+                    commit(next, at: index)
                 }
                 .accessibilityLabel("Delete selected ink")
             }
@@ -425,19 +503,21 @@ struct Editor: View {
     }
 
     private func moveSelection(_ offset: CGSize) {
-        guard offset != .zero, !selectedInk.isEmpty else { return }
-        var next = page
+        guard offset != .zero, !selectedInk.isEmpty,
+              let index = book.pages.firstIndex(where: { $0.id == selectionPage }) else { return }
+        var next = book.pages[index]
         next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
-        commit(next)
+        commit(next, at: index)
     }
 
     private func finish(_ accepted: Bool) {
         defer {
+            gesturePage = nil
             draft = nil
             erasures = []
         }
-        guard accepted else { return }
-        var next = page
+        guard accepted, let index = book.pages.firstIndex(where: { $0.id == gesturePage }) else { return }
+        var next = book.pages[index]
         if !erasures.isEmpty {
             next.ink?.removeAll { erasures.contains($0.id) }
         } else if let draft, !draft.points.isEmpty {
@@ -446,38 +526,48 @@ struct Editor: View {
         } else {
             return
         }
-        commit(next)
+        commit(next, at: index)
     }
 
-    private func commit(_ next: Leaf) {
+    private func commit(_ next: Leaf, at index: Int? = nil) {
+        let index = index ?? pageIndex
         if undoStack.count >= 60 { undoStack.removeFirst() }
-        undoStack.append(page)
+        undoStack.append(book.pages[index])
         redoStack = []
-        book.pages[pageIndex] = next
+        book.pages[index] = next
     }
+
     private func undo() {
-        guard let previous = undoStack.popLast() else { return }
-        endText()
-        selectedInk.removeAll()
-        redoStack.append(page)
-        book.pages[pageIndex] = previous
+        guard let previous = undoStack.popLast(),
+              let index = book.pages.firstIndex(where: { $0.id == previous.id }) else { return }
+        redoStack.append(book.pages[index])
+        book.pages[index] = previous
+        revealEdit(at: index)
     }
+
     private func redo() {
-        guard let next = redoStack.popLast() else { return }
-        endText()
-        selectedInk.removeAll()
-        undoStack.append(page)
-        book.pages[pageIndex] = next
+        guard let next = redoStack.popLast(),
+              let index = book.pages.firstIndex(where: { $0.id == next.id }) else { return }
+        undoStack.append(book.pages[index])
+        book.pages[index] = next
+        revealEdit(at: index)
     }
+
+    private func revealEdit(at index: Int) {
+        if index != pageIndex { select(index) }
+        else {
+            endText()
+            clearSelection()
+        }
+    }
+
     private func select(_ index: Int) {
-        guard book.pages.indices.contains(index), index != pageIndex else { return }
+        guard book.pages.indices.contains(index) else { return }
+        finish(false)
         endText()
+        clearSelection()
         pageIndex = index
-        draft = nil
-        selectedInk.removeAll()
-        erasures = []
-        undoStack = []
-        redoStack = []
+        pageJump = book.pages[index].id
     }
     private func appendPage() {
         book.pages.append(Leaf(stock: page.stock))
@@ -485,15 +575,24 @@ struct Editor: View {
     }
 }
 
+private struct PageFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
 private struct DrawingSurface: ViewModifier {
     let page: Leaf
+    let number: Int?
 
     func body(content: Content) -> some View {
         content
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
-            .accessibilityIdentifier("pageCanvas")
+            .accessibilityIdentifier(number.map { "pageCanvas-\($0)" } ?? "pageCanvas")
             .accessibilityValue(page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page")
     }
 }

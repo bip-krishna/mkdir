@@ -23,6 +23,18 @@ struct Leaf: Identifiable, Codable {
     var size: CGSize { pdfSize ?? CGSize(width: 612, height: 792) }
 }
 
+enum PageScrolling: String, CaseIterable, Codable, Identifiable {
+    case paged, continuous
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .paged: "Page by page"
+        case .continuous: "Continuous"
+        }
+    }
+}
+
 struct Book: Identifiable, Codable {
     var id = UUID()
     var title: String
@@ -30,6 +42,7 @@ struct Book: Identifiable, Codable {
     var pages: [Leaf]
     var modified = Date()
     var link: PDFLink?
+    var scrolling: PageScrolling?
 }
 
 @MainActor @Observable

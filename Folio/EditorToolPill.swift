@@ -7,6 +7,7 @@ struct EditorToolPill: View {
     @Binding var penTip: InkPenTip
     @Binding var zoom: CGFloat
     @Binding var stock: Stock
+    @Binding var scrolling: PageScrolling
     let isPDF: Bool
     let pencilSetting: Binding<Bool>?
     @Binding var pencilPalette: PencilPaletteRequest?
@@ -154,6 +155,9 @@ struct EditorToolPill: View {
                         .disabled(UIPencilInteraction.prefersPencilOnlyDrawing)
                 }
                 #endif
+                Picker("Scrolling", selection: $scrolling) {
+                    ForEach(PageScrolling.allCases) { mode in Text(mode.label).tag(mode) }
+                }
                 Picker("Page zoom", selection: $zoom) {
                     Text("Fit width").tag(CGFloat(1))
                     Text("150%").tag(CGFloat(1.5))
