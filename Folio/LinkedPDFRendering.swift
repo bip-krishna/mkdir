@@ -1,4 +1,5 @@
 import PDFKit
+import PencilKit
 
 #if os(macOS)
 private typealias InkPath = NSBezierPath
@@ -68,10 +69,21 @@ enum LinkedPDFRendering {
                     page.addAnnotation(note)
                 }
                 for mark in leaf.ink ?? [] {
+                    let pageScale = hypot(inverse.a, inverse.b)
+                    if let drawing = mark.pencilDrawing {
+                        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height)
+                        let transform = flip.concatenating(inverse)
+                        let bounds = drawing.bounds.applying(transform).standardized
+                        let annotation = PencilInkAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+                        annotation.drawing = drawing
+                        annotation.pageToPDF = transform
+                        addInk([mark.points.map(point)], width: mark.width * pageScale,
+                               mark: mark, to: page, appearance: annotation)
+                        continue
+                    }
                     // PDF InkList permits many paths, but only one border width.
                     // Group equal widths so even long strokes use few annotations.
                     let layers = Dictionary(grouping: mark.inkRuns, by: \.width)
-                    let pageScale = hypot(inverse.a, inverse.b)
                     for (width, runs) in layers.sorted(by: { $0.key < $1.key }) {
                         let paths = runs.map { $0.points.map(point) }
                         let lineWidth = width * pageScale
@@ -90,14 +102,15 @@ enum LinkedPDFRendering {
         return bytes
     }
 
-    private static func addInk(_ paths: [[CGPoint]], width: CGFloat, mark: Mark, to page: PDFPage) {
+    private static func addInk(_ paths: [[CGPoint]], width: CGFloat, mark: Mark, to page: PDFPage,
+                               appearance: PDFAnnotation? = nil) {
         var bounds = CGRect.null
         for path in paths {
             for point in path { bounds = bounds.union(CGRect(origin: point, size: .zero)) }
         }
         guard !bounds.isNull else { return }
-        bounds = bounds.insetBy(dx: -width, dy: -width)
-        let ink = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        bounds = appearance?.bounds ?? bounds.insetBy(dx: -width, dy: -width)
+        let ink = appearance ?? PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
         for points in paths {
             guard let first = points.first else { continue }
             func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY) }
@@ -117,15 +130,25 @@ enum LinkedPDFRendering {
         let border = PDFBorder()
         border.lineWidth = width
         ink.border = border
-        if mark.highlighted {
-            ink.color = InkColor(red: 1, green: 0.79, blue: 0.16, alpha: 0.43)
-        } else {
-            #if os(macOS)
-            ink.color = InkColor(cgColor: mark.pigment.color) ?? .black
-            #else
-            ink.color = InkColor(cgColor: mark.pigment.color)
-            #endif
-        }
+        #if os(macOS)
+        ink.color = InkColor(cgColor: mark.inkColor) ?? .black
+        #else
+        ink.color = InkColor(cgColor: mark.inkColor)
+        #endif
         page.addAnnotation(ink)
+    }
+}
+
+// A PDF ink annotation has a centerline and one border width. Its appearance
+// stream also carries the shape, variable width, and texture rendered by PencilKit.
+private final class PencilInkAnnotation: PDFAnnotation {
+    var drawing = PKDrawing()
+    var pageToPDF = CGAffineTransform.identity
+
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.concatenate(pageToPDF)
+        PencilArtwork.draw(drawing, in: context, scale: 4)
     }
 }

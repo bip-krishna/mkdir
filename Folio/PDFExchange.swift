@@ -80,7 +80,7 @@ enum PDFExchange {
             ctx.saveGState()
             ctx.translateBy(x: 0, y: box.height)
             ctx.scaleBy(x: 1, y: -1)
-            Paper.draw(leaf, in: ctx, source: background)
+            Paper.draw(leaf, in: ctx, source: background, inkScale: 4)
             ctx.restoreGState()
             ctx.endPDFPage()
         }

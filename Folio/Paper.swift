@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreText
+import PencilKit
 
 enum Tool: String, CaseIterable {
     case hand, pen, highlight, erase, text
@@ -16,12 +17,28 @@ enum Tool: String, CaseIterable {
 
 enum Pigment: String, Codable, CaseIterable {
     case graphite, ocean, brick, moss
+    case snow, cobalt, scarlet, rose, violet, teal
+    case sunflower, mint, sky, lilac
+
+    static let penColors: [Pigment] = [.graphite, .snow, .cobalt, .scarlet, .rose, .ocean, .brick, .moss, .violet, .teal]
+    static let markerColors: [Pigment] = [.sunflower, .rose, .mint, .sky, .lilac]
+
     var color: CGColor {
         switch self {
         case .graphite: CGColor(srgbRed: 0.14, green: 0.15, blue: 0.13, alpha: 1)
         case .ocean: CGColor(srgbRed: 0.16, green: 0.31, blue: 0.58, alpha: 1)
         case .brick: CGColor(srgbRed: 0.65, green: 0.24, blue: 0.16, alpha: 1)
         case .moss: CGColor(srgbRed: 0.20, green: 0.41, blue: 0.24, alpha: 1)
+        case .snow: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        case .cobalt: CGColor(srgbRed: 0.20, green: 0.46, blue: 1, alpha: 1)
+        case .scarlet: CGColor(srgbRed: 0.96, green: 0.18, blue: 0.21, alpha: 1)
+        case .rose: CGColor(srgbRed: 1, green: 0.39, blue: 0.64, alpha: 1)
+        case .violet: CGColor(srgbRed: 0.53, green: 0.29, blue: 0.75, alpha: 1)
+        case .teal: CGColor(srgbRed: 0.02, green: 0.51, blue: 0.49, alpha: 1)
+        case .sunflower: CGColor(srgbRed: 1, green: 0.79, blue: 0.16, alpha: 1)
+        case .mint: CGColor(srgbRed: 0.38, green: 0.88, blue: 0.53, alpha: 1)
+        case .sky: CGColor(srgbRed: 0.26, green: 0.75, blue: 0.99, alpha: 1)
+        case .lilac: CGColor(srgbRed: 0.72, green: 0.54, blue: 0.98, alpha: 1)
         }
     }
 }
@@ -33,6 +50,22 @@ struct Mark: Codable, Identifiable {
     var width: CGFloat
     var highlighted: Bool
     var pressures: [CGFloat]?
+    var pencilDrawing: PKDrawing?
+
+    var inkColor: CGColor {
+        guard highlighted else { return pigment.color }
+        // Highlighters in older notebooks always used yellow, even when a pen color was selected.
+        let marker = Pigment.markerColors.contains(pigment) ? pigment : .sunflower
+        return marker.color.copy(alpha: 0.43) ?? marker.color
+    }
+
+    func translated(by offset: CGSize) -> Mark {
+        var copy = self
+        let transform = CGAffineTransform(translationX: offset.width, y: offset.height)
+        copy.points = points.map { $0.applying(transform) }
+        copy.pencilDrawing = pencilDrawing?.transformed(using: transform)
+        return copy
+    }
 
     func hits(_ point: CGPoint, tolerance: CGFloat = 8) -> Bool {
         hits(any: [point], tolerance: tolerance)
@@ -40,21 +73,29 @@ struct Mark: Codable, Identifiable {
 
     func hits(any samples: [CGPoint], tolerance: CGFloat = 8) -> Bool {
         guard !samples.isEmpty else { return false }
+        if let stroke = pencilDrawing?.strokes.first {
+            return stroke.hits(samples, tolerance: tolerance)
+        }
         for run in inkRuns {
             guard var start = run.points.first else { continue }
             let radius = tolerance + run.width / 2
             for end in run.points {
-                let dx = end.x - start.x, dy = end.y - start.y
-                let lengthSquared = dx * dx + dy * dy
-                for p in samples {
-                    let along = (p.x - start.x) * dx + (p.y - start.y) * dy
-                    let t = lengthSquared == 0 ? 0 : min(1, max(0, along / lengthSquared))
-                    if hypot(start.x + t * dx - p.x, start.y + t * dy - p.y) <= radius { return true }
-                }
+                if Mark.hitsSegment(from: start, to: end, radii: (radius, radius), samples: samples) { return true }
                 start = end
             }
         }
         return false
+    }
+
+    static func hitsSegment(from start: CGPoint, to end: CGPoint, radii: (CGFloat, CGFloat), samples: [CGPoint]) -> Bool {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let lengthSquared = dx * dx + dy * dy
+        return samples.contains { p in
+            let along = (p.x - start.x) * dx + (p.y - start.y) * dy
+            let t = lengthSquared == 0 ? 0 : min(1, max(0, along / lengthSquared))
+            let radius = radii.0 + t * (radii.1 - radii.0)
+            return hypot(start.x + t * dx - p.x, start.y + t * dy - p.y) <= radius
+        }
     }
 }
 
@@ -81,7 +122,7 @@ enum Paper {
     }
 
     // The renderer uses page points with the origin at the upper-left.
-    static func draw(_ page: Leaf, in ctx: CGContext, source: CGPDFPage? = nil) {
+    static func draw(_ page: Leaf, in ctx: CGContext, source: CGPDFPage? = nil, inkScale: CGFloat? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let size = page.size, rect = CGRect(origin: .zero, size: size)
@@ -135,13 +176,32 @@ enum Paper {
             }
             ctx.restoreGState()
         }
-        for mark in page.ink ?? [] { draw(mark, in: ctx, onDarkPaper: dark) }
+        // Render adjacent PencilKit strokes together to retain marker compositing.
+        var native: [PKStroke] = []
+        func flushDrawing() {
+            guard !native.isEmpty else { return }
+            PencilArtwork.draw(PKDrawing(strokes: native), in: ctx, scale: inkScale)
+            native.removeAll(keepingCapacity: true)
+        }
+        for mark in page.ink ?? [] {
+            if let drawing = mark.pencilDrawing {
+                native.append(contentsOf: drawing.strokes)
+            } else {
+                flushDrawing()
+                draw(mark, in: ctx, onDarkPaper: dark)
+            }
+        }
+        flushDrawing()
     }
 
     static func draw(_ mark: Mark, in ctx: CGContext, onDarkPaper: Bool = false) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        let color = mark.highlighted ? CGColor(srgbRed: 1, green: 0.79, blue: 0.16, alpha: 0.43) : mark.pigment.color
+        if let drawing = mark.pencilDrawing {
+            PencilArtwork.draw(drawing, in: ctx)
+            return
+        }
+        let color = mark.inkColor
         if mark.highlighted && !onDarkPaper { ctx.setBlendMode(.multiply) }
         ctx.setStrokeColor(color)
         ctx.setFillColor(color)
