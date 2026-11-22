@@ -4,14 +4,14 @@ A free, local-first sketchbook for iPhone, iPad, and Mac. Create a notebook, cho
 
 ## Screenshots
 
-The sample *Botanical studies* notebook shows how the drawing page adapts to each screen. The iPhone and iPad captures are from Xcode simulators. The Mac captures show the native app window. Select any image to view it at full resolution.
+The sample *Botanical studies* notebook shows how Folio adapts from an iPhone to a wider window. Shelf tabs fit across a phone. iPad and Mac have room for a sidebar and page thumbnails. The mobile images are Xcode simulator captures, and the Mac images show the native app window. Select a screenshot for the full-size image.
 
 | iPhone 18 Pro | 11-inch iPad Pro | MacBook Air |
 | :---: | :---: | :---: |
-| [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="Two-column notebook shelf on iPhone">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad page editor with a willow sketch and three page thumbnails">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a dark toolbar and a dotted drawing page">](docs/screenshots/mac-editor.png) |
+| [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="iPhone bookshelf with illustrated spiral covers and a paper tray">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad editor with a taped notebook title, willow sketch and page thumbnails">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a cream tool tray and a dotted drawing page">](docs/screenshots/mac-editor.png) |
 | [View iPhone editor](docs/screenshots/iphone-editor.png) | [View iPad shelf](docs/screenshots/ipad-shelf.png) | [View Mac shelf](docs/screenshots/mac-shelf.png) |
 
-The field studies notebook shows the text cursor at the second of two tapped positions. [Typing on iPhone](docs/screenshots/iphone-inline-text.png) · [Typing on iPad](docs/screenshots/ipad-inline-text.png)
+The text tool places the cursor beside the sketch to type “leaf tip.” [Typing on iPhone](docs/screenshots/iphone-inline-text.png) · [Typing on iPad](docs/screenshots/ipad-inline-text.png)
 
 ## Run
 
@@ -19,7 +19,8 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 ## The notebook
 
-- Use **+** on the shelf to start a notebook. Choose plain, ruled, grid, or dot paper. Long-press or secondary-click a cover to rename or delete a notebook.
+- Choose **New** on iPhone or **New notebook** in a wide window. Pick an illustrated cover and paper, or start from a paper sample in the **Paper tray**.
+- Use **Bookshelf** to search or sort your notebooks. **Linked PDFs** shows documents that save back to their original files. Long-press or secondary-click a cover to rename or delete a notebook.
 - Select the pen, highlighter, or stroke eraser to mark a page. Choose the ink swatch for pen width and color. Undo and redo apply to the current page during editing.
 - Choose the **Text** tool, then tap or click where you want to type. Tap existing text to edit it. Each block saves as you type. **Done** dismisses the caret. Use **Add page** for a new sheet.
 - Select the hand to pan. Page settings offer zoom levels. A page rail appears in wider windows, and the bottom controls work in compact layouts.
