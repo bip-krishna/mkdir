@@ -69,15 +69,17 @@ The pen and highlighter keep independent colors and widths. Tap a swatch or widt
 - **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected to open a circular toolkit around the hovering tip. Tap a tool, the color swatch, or the stroke-width icon. Squeeze again, tap outside the ring, or tap its center to dismiss it. Without a hover location the toolkit opens in the center of the editor. The **Pencil toolkit** button beside Page settings opens the same ring. [See the circular toolkit on iPad](docs/screenshots/ipad-pencil-toolkit.png)
 - Change either gesture in **Settings → Apple Pencil**. Folio also supports the previous-tool, color-palette, and ink-attributes actions where iPadOS offers them. [Apple Pencil settings](https://support.apple.com/guide/ipad/ipadc55b6c7a/ipados)
 
-## Solve math on the page
+## Solve and plot math on the page
 
-- In the **Text** tool, type an expression followed by `=` to use Apple’s keyboard math suggestions on iOS/iPadOS 18 or macOS 15 and later.
-- With the **Pen**, write one horizontal calculation such as `12 × 8 =`. Tap the result beside your handwriting to insert it. When recognition is ambiguous, tap **Review math** to check the expression first.
-- You can also circle an existing calculation with **Lasso**, then tap **Solve**. Review or correct the recognized expression and choose **Insert result on page**.
+- In the **Text** tool, type an expression followed by \`=\` to use Apple's keyboard math suggestions on iOS/iPadOS 18 or macOS 15 and later.
+- With the **Pen**, write \`12 × 8 =\`. Tap the answer to write it beside the calculation. Folio uses the original ink color and adds erasable strokes.
+- Write a linear or quadratic equation for \`x\`, such as \`2x + 3 = 11\` or \`x² = 9\`. Tap the solution to write the real roots below the equation. **Plot** graphs the difference between the two sides so its x-intercepts show the solutions.
+- Write a function such as \`y = x²\` or \`y = sin(x)\`, pause, then tap **Plot** to put the graph on the notebook page. Tap the pencil icon to review the equation and preview a different axis range.
+- If the handwriting needs correction, tap **Review math**. You can also circle a calculation with **Lasso → Solve** to edit what Folio read and insert the answer or plot.
 
-Handwritten math supports arithmetic, parentheses, powers, and functions such as `sqrt`. Results are editable text on the page and are included in PDF exports and notebook sync. **Page settings → Automatic math suggestions** controls the inline prompt. Recognition runs on the device through PencilKit on iOS/iPadOS and macOS 27 or later, and uses Vision to help recognize an expression and flag possible misreads. [Apple’s PencilKit handwriting documentation](https://developer.apple.com/documentation/pencilkit/recognizing-handwriting-and-converting-to-text)
+Math recognition runs on the device using Apple's PencilKit and Vision APIs. **Page settings → Automatic math suggestions** controls the inline prompts. Answers and graphs save as editable ink, so they take part in undo, PDF export, and notebook sync. [Apple's PencilKit handwriting documentation](https://developer.apple.com/documentation/pencilkit/recognizing-handwriting-and-converting-to-text)
 
-[See a handwritten calculation on iPad](docs/screenshots/ipad-math.png)
+[Handwritten answer on iPad](docs/screenshots/ipad-math.png) · [Graph on the page](docs/screenshots/ipad-math-plot.png)
 
 ## Direct Google Drive access
 
