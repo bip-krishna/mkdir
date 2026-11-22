@@ -2,6 +2,15 @@
 
 A free, local-first sketchbook for iPhone, iPad, and Mac. Create a notebook, choose a cover and paper, and write with a keyboard, Apple Pencil, finger, or mouse. The app has no account requirement, purchases, or notebook quotas.
 
+## Screenshots
+
+The sample *Botanical studies* notebook shows how the drawing page adapts to each screen. The iPhone and iPad captures are from Xcode simulators. The Mac captures show the native app window. Select any image to view it at full resolution.
+
+| iPhone 18 Pro | 11-inch iPad Pro | MacBook Air |
+| :---: | :---: | :---: |
+| [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="Two-column notebook shelf on iPhone">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad page editor with a willow sketch and three page thumbnails">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a dark toolbar and a dotted drawing page">](docs/screenshots/mac-editor.png) |
+| [View iPhone editor](docs/screenshots/iphone-editor.png) | [View iPad shelf](docs/screenshots/ipad-shelf.png) | [View Mac shelf](docs/screenshots/mac-shelf.png) |
+
 ## Run
 
 Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** or an iPhone or iPad simulator, and press **⌘R**. Use **⌘U** to run the tests. For a personal iPhone or iPad, choose your development team in the Folio target’s **Signing & Capabilities** settings before running. Development used Xcode 27.2. Deployment targets are iOS/iPadOS 17 and macOS 14.
