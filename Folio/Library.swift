@@ -23,6 +23,7 @@ struct Leaf: Identifiable, Codable {
     var id = UUID()
     var stock: Stock = .ruled
     var text = ""
+    var textBlocks: [PageText]?
     // Earlier notebooks have no ink layer.
     var ink: [Mark]?
     var pdfPage: Int?

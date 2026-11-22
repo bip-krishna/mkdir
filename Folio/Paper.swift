@@ -2,13 +2,14 @@ import SwiftUI
 import CoreText
 
 enum Tool: String, CaseIterable {
-    case hand, pen, highlight, erase
+    case hand, pen, highlight, erase, text
     var symbol: String {
         switch self {
         case .hand: "hand.raised"
         case .pen: "pencil.tip"
         case .highlight: "highlighter"
         case .erase: "eraser"
+        case .text: "textformat"
         }
     }
 }
@@ -48,21 +49,25 @@ struct Mark: Codable, Identifiable {
 }
 
 enum Paper {
-    static func textFrame(_ text: String, size: CGSize) -> CTFrame {
+    static func textSetter(_ text: String) -> CTFramesetter {
         let font = CTFontCreateWithName("Georgia" as CFString, 17, nil)
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): Pigment.graphite.color
         ]
         let value = NSAttributedString(string: text, attributes: attrs)
-        let setter = CTFramesetterCreateWithAttributedString(value)
-        let margin = min(40, min(size.width, size.height) * 0.08)
-        let rect = CGRect(origin: .zero, size: size).insetBy(dx: margin, dy: margin)
-        return CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), CGPath(rect: rect, transform: nil), nil)
+        return CTFramesetterCreateWithAttributedString(value)
+    }
+
+    static func fits(_ text: String, in area: CGRect) -> Bool {
+        let box = CGPath(rect: CGRect(origin: .zero, size: area.size), transform: nil)
+        let frame = CTFramesetterCreateFrame(textSetter(text), CFRange(), box, nil)
+        return CTFrameGetVisibleStringRange(frame).length >= text.utf16.count
     }
 
     static func fits(_ text: String, size: CGSize) -> Bool {
-        CTFrameGetVisibleStringRange(textFrame(text, size: size)).length >= text.utf16.count
+        let margin = min(40, min(size.width, size.height) * 0.08)
+        return fits(text, in: CGRect(origin: .zero, size: size).insetBy(dx: margin, dy: margin))
     }
 
     // The renderer uses page points with the origin at the upper-left.
@@ -103,12 +108,18 @@ enum Paper {
             ctx.drawPDFPage(source)
             ctx.restoreGState()
         }
-        if !page.text.isEmpty {
+        let blocks = page.allText
+        if !blocks.isEmpty {
             ctx.saveGState()
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
             ctx.textMatrix = .identity
-            CTFrameDraw(textFrame(page.text, size: size), ctx)
+            for block in blocks {
+                let area = page.textArea(for: block)
+                let box = CGRect(x: area.minX, y: size.height - area.maxY, width: area.width, height: area.height)
+                let frame = CTFramesetterCreateFrame(textSetter(block.text), CFRange(), CGPath(rect: box, transform: nil), nil)
+                CTFrameDraw(frame, ctx)
+            }
             ctx.restoreGState()
         }
         for mark in page.ink ?? [] { draw(mark, in: ctx) }

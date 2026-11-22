@@ -19,21 +19,21 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 - Use **+** on the shelf to start a notebook. Choose plain, ruled, grid, or dot paper. Long-press or secondary-click a cover to rename or delete a notebook.
 - Select the pen, highlighter, or stroke eraser to mark a page. Choose the ink swatch for pen width and color. Undo and redo apply to the current page during editing.
-- Choose **Edit page text** to enter text. **Done** applies it to the page. Use **Add page** for a new sheet.
+- Choose the **Text** tool, then tap or click where you want to type. Tap existing text to edit it. Each block saves as you type. **Done** dismisses the caret. Use **Add page** for a new sheet.
 - Select the hand to pan. Page settings offer zoom levels. A page rail appears in wider windows, and the bottom controls work in compact layouts.
 - Choose **Open PDF → Import a copy** on the shelf for a local working copy. Export from the editor to create a PDF with the visible pages, text, and marks. The original notebook keeps its editable strokes. PDF exports are for reading and sharing; interactive forms and links are not preserved.
 - Notebooks save on the current device. For automatic write-back, open a linked PDF as described below.
 
 ## Automatically save edits to Google Drive
 
-1. On iPhone or iPad, sign in to the Google Drive app and enable **Drive** under **Files → Browse → More → Edit**. On Mac, sign in to **Google Drive for desktop** so Google Drive appears in Finder.
+1. On iPhone or iPad, sign in to the Google Drive app and enable **Drive** under **Files → Browse → More → Edit**. On Mac, sign in to **Google Drive for desktop** so Google Drive appears in Finder. [Apple’s Files setup](https://support.apple.com/en-us/102238) · [Drive for desktop on macOS](https://support.google.com/drive/answer/12178485)
 2. In Folio’s notebook shelf, open the PDF menu beside **+** and choose **Link PDF for auto-save…**. Select an editable PDF in your Google Drive location.
-3. Mark up the page or enter text and choose **Done**. Folio groups changes for about two seconds and writes back to the selected PDF. **Saved to linked PDF** means the file provider accepted the write. Google Drive handles the upload and its timing.
+3. Mark up the page or type directly on it. Folio groups changes for about two seconds and writes back to the selected PDF. **Saved to linked PDF** means the file provider accepted the write. Google Drive handles the upload and its timing.
 4. Use **Sync** in the editor to save immediately, pause automatic saves, reconnect file access, or unlink. Reopen the notebook from the shelf to continue editing. Unlinking keeps the editable notebook on this device.
 
 Folio keeps the original PDF and editable notes locally. Pending saves survive relaunch, and temporary write failures retry while the app can run. When the provider reports different file contents, Folio preserves both versions and stops writing. Export a copy to keep your edits separately. To work from the latest Drive version, unlink the old notebook and open the changed PDF as a new linked notebook. This workflow does not merge simultaneous edits across devices.
 
-Linked saves add PDF annotations to the existing document and retain a private original so undo can remove previously synced marks. Encrypted PDFs and PDFs with signature restrictions are available only through the copy workflow when their permissions allow it. Existing copy-only notebooks stay local. To start syncing one of those PDFs, open its Drive original with **Link PDF for auto-save…**; edits in the earlier notebook remain there.
+Linked saves add PDF annotations to the existing document and retain a private original so undo can remove previously synced marks. Encrypted PDFs and PDFs with signature restrictions are available only through the copy workflow when their permissions allow it. Existing copy-only notebooks stay local. To start syncing one of those PDFs, open its Drive original with **Link PDF for auto-save…**. The earlier notebook keeps its edits.
 
 ## Keyboard shortcuts
 
@@ -47,4 +47,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-The library, editor, and PDF stages were built and tested incrementally with Xcode. The final suite ran on an iPhone 18 Pro simulator, an 11-inch iPad Pro simulator, and an Apple silicon Mac. The interface test creates a notebook, enters text, draws a stroke, checks undo and redo, adds a page, relaunches, and checks both text and ink. Physical Apple Pencil behavior still needs a device test.
+Xcode tests on an iPhone 18 Pro simulator and an 11-inch iPad Pro simulator create a notebook, type in two places, draw a stroke, undo and redo, add a page, and reopen the notebook to check both text and ink. Mac tests cover the native text view accepting keyboard input, PDF text placement, conflict detection, and recovery after a pending save. Physical Apple Pencil behavior still needs a device test.
+
+A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.

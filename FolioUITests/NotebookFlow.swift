@@ -14,14 +14,18 @@ final class NotebookFlow: XCTestCase {
         title.activate()
         title.enter("field studies")
         app.buttons["Create"].activate()
-        let pageText = app.buttons["Edit page text"]
+        let pageText = app.buttons["Text"]
         XCTAssertTrue(pageText.waitForExistence(timeout: 8))
         pageText.activate()
-        let editor = app.textViews.firstMatch
-        editor.activate()
+        app.placeText(x: 0.20, y: 0.10)
+        let editor = app.textViews["inlineText"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.enter("oak leaves")
-        app.buttons["Done"].activate()
-        // The pen is selected when a notebook opens. Drag across the page.
+        app.buttons["finishTyping"].activate()
+        app.placeText(x: 0.55, y: 0.20)
+        editor.enter("willow")
+        app.buttons["finishTyping"].activate()
+        app.buttons["Pen"].activate()
         let page = app.descendants(matching: .any)["pageCanvas"].firstMatch
         XCTAssertTrue(page.exists)
         let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.3))
@@ -55,10 +59,18 @@ final class NotebookFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 8))
         XCTAssertEqual(page.label, "Drawing surface, 1 stroke")
         pageText.activate()
+        app.placeText(x: 0.20, y: 0.10)
         XCTAssertEqual(editor.value as? String, "oak leaves")
+        app.buttons["finishTyping"].activate()
+        app.placeText(x: 0.55, y: 0.20)
+        XCTAssertEqual(editor.value as? String, "willow")
+        let typing = XCTAttachment(screenshot: app.screenshot())
+        typing.name = "Typing directly on the page"
+        typing.lifetime = .keepAlways
+        add(typing)
     }
 }
-private extension XCUIElement {
+extension XCUIElement {
     @MainActor func enter(_ text: String) {
         #if os(macOS)
         for letter in text { typeKey(String(letter), modifierFlags: []) }
@@ -72,6 +84,19 @@ private extension XCUIElement {
         click()
         #else
         tap()
+        #endif
+    }
+}
+
+extension XCUIApplication {
+    @MainActor func placeText(x: CGFloat, y: CGFloat) {
+        let surface = descendants(matching: .any)["textCanvas"].firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        let point = surface.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        #if os(macOS)
+        point.click()
+        #else
+        point.tap()
         #endif
     }
 }

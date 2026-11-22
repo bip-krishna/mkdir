@@ -50,11 +50,14 @@ enum LinkedPDFRendering {
                 func point(_ p: CGPoint) -> CGPoint {
                     CGPoint(x: p.x, y: rect.height - p.y).applying(inverse)
                 }
-                if !leaf.text.isEmpty {
-                    let inset = min(40, min(rect.width, rect.height) * 0.08)
-                    let bounds = rect.insetBy(dx: inset, dy: inset).applying(inverse).standardized
+                for block in leaf.allText {
+                    let used = leaf.occupiedArea(for: block)
+                    let area = leaf.textArea(for: block)
+                    let upright = CGRect(x: used.minX, y: rect.height - used.maxY,
+                                         width: min(area.width, used.width + 4), height: used.height)
+                    let bounds = upright.applying(inverse).standardized
                     let note = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
-                    note.contents = leaf.text
+                    note.contents = block.text
                     note.font = PageFont(name: "Georgia", size: 17)
                     note.fontColor = .black
                     note.color = .clear

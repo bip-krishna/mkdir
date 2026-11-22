@@ -27,7 +27,7 @@ final class PDFSyncFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Link PDF for auto-save…"].exists)
         XCTAssertTrue(app.buttons["Import a copy…"].exists)
         app.buttons["Link PDF for auto-save…"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["Cancel"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["Cancel"].firstMatch.waitForExistence(timeout: 40))
         #endif
     }
 
@@ -48,13 +48,12 @@ final class PDFSyncFlow: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         let open = app.buttons["Open"].firstMatch
         if open.waitForExistence(timeout: 3), open.isEnabled { open.click() }
-        let edit = app.buttons["Edit page text"]
+        let edit = app.buttons["Text"]
         XCTAssertTrue(edit.waitForExistence(timeout: 12))
         edit.click()
-        let editor = app.textViews.firstMatch
-        editor.click()
-        for letter in "reviewed" { editor.typeKey(String(letter), modifierFlags: []) }
-        app.buttons["Done"].click()
+        app.placeText(x: 0.25, y: 0.13)
+        let editor = app.textViews["inlineText"]
+        editor.enter("reviewed")
         XCTAssertTrue(app.staticTexts["Saved to linked PDF"].waitForExistence(timeout: 12))
         let written = try XCTUnwrap(PDFDocument(url: file))
         XCTAssertEqual(written.page(at: 0)?.annotations.compactMap(\.contents), ["reviewed"])

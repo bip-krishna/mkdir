@@ -18,8 +18,9 @@ struct Editor: View {
     @State private var erasures: Set<UUID> = []
     @State private var undoStack: [Leaf] = []
     @State private var redoStack: [Leaf] = []
-    @State private var typing = false
-    @State private var typed = ""
+    @State private var activeText: PageText?
+    @State private var typedInSession = false
+    @State private var textIsFull = false
 
     private var page: Leaf { book.pages[pageIndex] }
 
@@ -34,6 +35,17 @@ struct Editor: View {
                         Divider()
                     }
                     tools
+                    if tool == .text {
+                        HStack {
+                            Text(textIsFull ? "This text fills the available space. Add a page to continue." :
+                                (activeText == nil ? "Tap the page to type or edit text." : "Editing text on page"))
+                                .font(.caption)
+                            Spacer()
+                            if activeText != nil {
+                                Button("Done") { endText() }.accessibilityIdentifier("finishTyping")
+                            }
+                        }.padding(.horizontal, 12).frame(minHeight: 32)
+                    }
                     Divider()
                     canvas
                     Divider()
@@ -80,25 +92,7 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
-        .sheet(isPresented: $typing) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Page text").font(.system(.title, design: .serif))
-                TextEditor(text: $typed).font(.body).frame(minHeight: 160)
-                if !Paper.fits(typed, size: page.size) {
-                    Text("This text exceeds one page. Move the extra text to another page.").font(.caption)
-                }
-                HStack {
-                    Button("Cancel") { typing = false }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Done") {
-                        var next = page
-                        next.text = typed
-                        if typed != page.text { commit(next) }
-                        typing = false
-                    }.buttonStyle(.borderedProminent).disabled(!Paper.fits(typed, size: page.size))
-                }
-            }.padding(20).frame(idealWidth: 480, idealHeight: 400)
-        }
+        .onChange(of: tool) { _, _ in endText() }
     }
 
     private var pageRail: some View {
@@ -128,7 +122,6 @@ struct Editor: View {
                             .background(item == tool ? Color.vermilion : .clear, in: RoundedRectangle(cornerRadius: 8))
                     }.accessibilityLabel(item.rawValue.capitalized).help(item.rawValue.capitalized)
                 }
-                Button { typed = page.text; typing = true } label: { Image(systemName: "textformat").frame(width: 39, height: 40) }.accessibilityLabel("Edit page text").help("Edit page text")
                 Menu {
                     Picker("Ink", selection: $pigment) { ForEach(Pigment.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
                     Picker("Pen width", selection: $nib) { Text("Fine").tag(CGFloat(1.3)); Text("Medium").tag(CGFloat(2.5)); Text("Broad").tag(CGFloat(5)) }
@@ -154,7 +147,22 @@ struct Editor: View {
             ScrollView([.horizontal, .vertical]) {
                 ZStack {
                     PagePreview(page: visiblePage, draft: draft, source: page.pdfPage.flatMap { source?.page(at: $0) })
-                    if tool != .hand {
+                    if tool == .text {
+                        let scale = width / page.size.width
+                        ZStack(alignment: .topLeading) {
+                            Color.clear.contentShape(Rectangle())
+                                .gesture(SpatialTapGesture().onEnded { tap in
+                                    beginText(at: CGPoint(x: tap.location.x / scale, y: tap.location.y / scale))
+                                })
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Place text on page").accessibilityIdentifier("textCanvas")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { beginText(at: CGPoint(x: page.textMargin, y: page.textMargin)) }
+                            if let selected = activeText {
+                                inlineEditor(selected, scale: scale)
+                            }
+                        }
+                    } else if tool != .hand {
                         InkInput(move: { points in sample(points, scale: page.size.width / width) }, finish: finish)
                             .accessibilityElement(children: .ignore)
                             .accessibilityAddTraits(.isImage)
@@ -163,15 +171,55 @@ struct Editor: View {
                     }
                 }.frame(width: width, height: height).shadow(color: .black.opacity(0.17), radius: 4, y: 2)
                     .padding(14).frame(minWidth: area.size.width)
-            }.scrollDisabled(tool != .hand).background(Color.gray.opacity(0.16))
+            }.scrollDisabled(tool != .hand && tool != .text).background(Color.gray.opacity(0.16))
         }
     }
 
     private var visiblePage: Leaf {
-        guard !erasures.isEmpty else { return page }
+        guard !erasures.isEmpty || activeText != nil else { return page }
         var visible = page
-        visible.ink?.removeAll { erasures.contains($0.id) }
+        if !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
+        if var active = activeText { active.text = ""; visible.setText(active) }
         return visible
+    }
+
+    private func inlineEditor(_ selected: PageText, scale: CGFloat) -> some View {
+        let block = page.allText.first { $0.id == selected.id } ?? selected
+        let area = page.textArea(for: block)
+        let used = page.occupiedArea(for: block)
+        return InlineTextInput(value: block.text, scale: scale, accept: { value in
+            let fits = Paper.fits(value, in: area)
+            textIsFull = !fits
+            return fits
+        }, changed: { value in
+            guard activeText?.id == block.id else { return }
+            var changed = block
+            changed.text = value
+            var next = page
+            next.setText(changed)
+            if typedInSession { book.pages[pageIndex] = next }
+            else { commit(next); typedInSession = true }
+        })
+        .id(block.id)
+        .frame(width: min(area.width, max(56, used.width + 20)) * scale,
+               height: min(area.height, used.height + 6) * scale)
+        .overlay { Rectangle().strokeBorder(Color.vermilion.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).allowsHitTesting(false) }
+        .offset(x: area.minX * scale, y: area.minY * scale)
+    }
+
+    private func beginText(at point: CGPoint) {
+        let block = page.textTarget(at: point)
+        if activeText?.id != block.id {
+            activeText = PageText(id: block.id, origin: block.origin)
+            typedInSession = false
+        }
+        textIsFull = false
+    }
+
+    private func endText() {
+        activeText = nil
+        typedInSession = false
+        textIsFull = false
     }
 
     private func sample(_ locations: [CGPoint], scale: CGFloat) {
@@ -202,16 +250,19 @@ struct Editor: View {
     }
     private func undo() {
         guard let previous = undoStack.popLast() else { return }
+        endText()
         redoStack.append(page)
         book.pages[pageIndex] = previous
     }
     private func redo() {
         guard let next = redoStack.popLast() else { return }
+        endText()
         undoStack.append(page)
         book.pages[pageIndex] = next
     }
     private func select(_ index: Int) {
         guard book.pages.indices.contains(index), index != pageIndex else { return }
+        endText()
         pageIndex = index
         draft = nil
         erasures = []
