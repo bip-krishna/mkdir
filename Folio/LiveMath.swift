@@ -144,7 +144,8 @@ extension Leaf {
             if let old = link.graph, let function = math.graph {
                 let plot = MathPlot(function: function, limit: link.plotLimit)
                 if let marks = mathGraph(plot, for: row, previousBounds: old.bounds) {
-                    ink = (ink ?? []) + marks
+                    // A plot can be moved underneath existing handwriting.
+                    ink = marks + (ink ?? [])
                     link.graph = .init(marks)
                 } else { placed = false }
             }

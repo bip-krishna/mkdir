@@ -85,6 +85,7 @@ struct LiveMathTests {
         page.refreshMath(id: resized.id, revision: resized.revision, reading: .init(native: "h=2t", optical: nil))
         #expect(page.mathLinks?.first?.graph?.bounds.origin == resized.graph?.bounds.origin)
         #expect(page.mathLinks?.first?.plotLimit == 6.25)
+        #expect(page.ink?.last?.id == annotation.id)
         let boundary = plot.transform(translation: CGSize(width: -10000, height: 10000), magnification: 100)
         let bounds = MathInkRow.bounds(of: boundary.strokes)
         #expect(bounds.minX == 4 && bounds.maxY == page.size.height - 4)

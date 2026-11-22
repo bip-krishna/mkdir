@@ -15,6 +15,20 @@ final class NativeInkCanvasTests: XCTestCase {
         return PKStroke(ink: pen.nativeTool.ink, path: PKStrokePath(controlPoints: samples, creationDate: date))
     }
 
+    func testGraphInputAllowsPencilKitToWriteDuringAFingerGesture() {
+        let scroll = UIScrollView()
+        let canvas = NativeInkCanvas.Canvas()
+        scroll.addSubview(canvas)
+        canvas.drawingPolicy = .pencilOnly
+        let touch = canvas.plotTouch
+        canvas.addGestureRecognizer(touch)
+        XCTAssertEqual(touch.allowedTouchTypes, [NSNumber(value: UITouch.TouchType.direct.rawValue)])
+        XCTAssertFalse(touch.cancelsTouchesInView)
+        XCTAssertTrue(touch.gestureRecognizer(touch, shouldRecognizeSimultaneouslyWith: canvas.drawingGestureRecognizer))
+        XCTAssertFalse(touch.gestureRecognizer(touch, shouldBeRequiredToFailBy: canvas.drawingGestureRecognizer))
+        XCTAssertTrue(touch.gestureRecognizer(touch, shouldBeRequiredToFailBy: scroll.panGestureRecognizer))
+    }
+
     func testFinalStrokeMovesToPageExactlyOnceAndClearsLiveCanvas() throws {
         let pageID = UUID()
         var additions = [Mark]()

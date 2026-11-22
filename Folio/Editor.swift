@@ -60,7 +60,12 @@ struct Editor: View {
     @AppStorage("automaticMathSuggestions") private var automaticMath = true
     @State private var mathWork: Task<Void, Never>?
     @State private var mathSuggestion: MathPrompt?
+    #if os(iOS)
+    @State private var movingPlot: MathRefresh?
+    @State private var plotPreview = PlotPreview()
+    #else
     @State private var inspectedPlot: InspectedPlot?
+    #endif
     @State private var mathReview: MathPrompt?
     @State private var solvingSelection = false
 
@@ -180,6 +185,7 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
+        #if os(macOS)
         .sheet(item: $inspectedPlot) { snapshot in
             PlotInspector(snapshot: snapshot) { limit in
                 guard let index = sheetIndex(id: snapshot.pageID) else { return false }
@@ -189,6 +195,7 @@ struct Editor: View {
                 return true
             }
         }
+        #endif
         .sheet(item: $mathReview) { prompt in
             let link = book.pages.first { $0.id == prompt.pageID }?.link(for: prompt.row)
             MathReview(input: prompt.input, alternatives: prompt.alternatives, updating: prompt.linkedRevision != nil, limit: link?.plotLimit ?? 10) {
@@ -196,6 +203,10 @@ struct Editor: View {
             }
         }
         .onChange(of: tool) { _, _ in
+            #if os(iOS)
+            movingPlot = nil
+            plotPreview.strokes = []
+            #endif
             finish(true)
             clearSelection()
             endText()
@@ -457,20 +468,26 @@ struct Editor: View {
         let scale = width / leaf.size.width
         let endless = scrollMode == .endless
         let precedingPaperHeight = endless ? CGFloat(index) * leaf.size.height : nil
+        let graphs = (leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }
         return ZStack {
             let visible = visiblePage(leaf)
             let background = leaf.pdfPage.flatMap { source?.page(at: $0) }
             #if os(iOS)
             WritingPage(page: visible, source: background, precedingPaperHeight: precedingPaperHeight)
+            if let movingPlot, movingPlot.pageID == leaf.id,
+               graphs.contains(where: { $0.id == movingPlot.linkID && $0.revision == movingPlot.revision }) {
+                MovingGraphInk(preview: plotPreview, scale: scale, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
+                    .allowsHitTesting(false)
+            }
             NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
                             pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
                             nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
-                            onCommit: addNativeMark, onFingerTap: { point in
-                                _ = inspectGraph(at: point, on: leaf)
-                            })
+                            onCommit: addNativeMark, hasGraphs: !graphs.isEmpty, plotAtPoint: { point in
+                                graphs.last(where: { $0.graph?.bounds.contains(point) == true }).flatMap { NotebookPlot($0, on: leaf) }
+                            }, onPlotTouch: handlePlotTouch)
                 .id(leaf.id)
                 .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
-                .allowsHitTesting(tool.isInkTool)
+                .allowsHitTesting(tool.isInkTool || (tool == .hand && !graphs.isEmpty))
                 .accessibilityHidden(!tool.isInkTool)
             #else
             PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background, precedingPaperHeight: precedingPaperHeight)
@@ -505,9 +522,27 @@ struct Editor: View {
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
         .overlay(alignment: .topLeading) {
-            if tool == .hand || tool == .pen {
-                ForEach((leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }) { link in
+            if tool == .hand || tool.isInkTool {
+                ForEach(graphs) { link in
                     if let bounds = link.graph?.bounds {
+                        #if os(iOS)
+                        Color.clear
+                            .frame(width: bounds.width * scale, height: bounds.height * scale)
+                            .allowsHitTesting(false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Graph of " + link.expression)
+                            .accessibilityIdentifier("inlinePlot")
+                            .accessibilityValue("Axis range ±" + MathCalculation.format(link.plotLimit))
+                            .accessibilityHint("Drag to move. Pinch to zoom.")
+                            .accessibilityAdjustableAction { direction in
+                                let limit = direction == .increment ? PlotScale.levels.last { $0 < link.plotLimit }
+                                    : PlotScale.levels.first { $0 > link.plotLimit }
+                                if let limit, let plot = NotebookPlot(link, on: leaf) {
+                                    handlePlotTouch(.commit(plot.transform(translation: .zero, magnification: link.plotLimit / limit)))
+                                }
+                            }
+                            .offset(x: bounds.minX * scale, y: bounds.minY * scale)
+                        #else
                         if tool == .hand {
                             Button { inspect(link, on: leaf) } label: { Color.clear.contentShape(Rectangle()) }
                                 .buttonStyle(.plain)
@@ -528,6 +563,7 @@ struct Editor: View {
                         .accessibilityIdentifier("openPlotZoom")
                         .offset(x: max(0, min(width - 44, bounds.maxX * scale - 44)),
                                 y: max(0, bounds.minY * scale))
+                        #endif
                     }
                 }
             }
@@ -563,6 +599,12 @@ struct Editor: View {
 
     private func visiblePage(_ leaf: Leaf) -> Leaf {
         var visible = leaf
+        #if os(iOS)
+        if let movingPlot, movingPlot.pageID == leaf.id,
+           let ids = leaf.mathLinks?.first(where: { $0.id == movingPlot.linkID && $0.revision == movingPlot.revision })?.graph?.ids {
+            visible.ink?.removeAll { ids.contains($0.id) }
+        }
+        #endif
         if gesturePage == leaf.id, !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
         if textPage == leaf.id, var active = activeText {
             active.text = ""
@@ -637,6 +679,24 @@ struct Editor: View {
         }
     }
 
+    #if os(iOS)
+    private func handlePlotTouch(_ update: PlotTouchUpdate) {
+        switch update {
+        case .preview(let change):
+            let key = MathRefresh(pageID: change.pageID, linkID: change.linkID, revision: change.revision)
+            if movingPlot != key { movingPlot = key }
+            plotPreview.strokes = change.strokes
+        case .commit(let change):
+            movingPlot = nil
+            plotPreview.strokes = []
+            guard let index = sheetIndex(id: change.pageID) else { return }
+            var leaf = sheet(at: index)
+            if change.apply(to: &leaf) { commit(leaf, at: index) }
+        case .cancel(let id):
+            if movingPlot?.linkID == id { movingPlot = nil; plotPreview.strokes = [] }
+        }
+    }
+    #else
     private func inspect(_ link: LiveMathLink, on leaf: Leaf) {
         guard let function = PageMath(link.expression)?.graph else { return }
         inspectedPlot = InspectedPlot(id: link.id, pageID: leaf.id, revision: link.revision, function: function,
@@ -656,10 +716,11 @@ struct Editor: View {
         return bounds.width <= 3 && bounds.height <= 3 && inspectGraph(at: CGPoint(x: bounds.midX, y: bounds.midY), on: leaf)
     }
 
+    #endif
+
     private func addNativeMark(to pageID: UUID, mark: Mark) {
         guard let index = sheetIndex(id: pageID) else { return }
         var leaf = sheet(at: index)
-        if isGraphTap(mark, on: leaf) { return }
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
         commitInk(leaf, at: index)
@@ -887,7 +948,9 @@ struct Editor: View {
         if !erasures.isEmpty {
             next.ink?.removeAll { erasures.contains($0.id) }
         } else if let draft, !draft.points.isEmpty {
+            #if os(macOS)
             if isGraphTap(draft, on: next) { return }
+            #endif
             if next.ink == nil { next.ink = [] }
             next.ink?.append(draft)
         } else {

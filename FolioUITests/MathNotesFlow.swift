@@ -78,7 +78,7 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
     }
 
-    func testNamedHandwrittenPlotZoomsAndReopensAtSavedRange() throws {
+    func testFingersMoveAndZoomHandwrittenPlotOnPageWithPenSelected() throws {
         let (app, paper) = try notebook()
         // Two quick strokes for v, followed by a slanted capital T.
         line(on: paper, 0.239, 0.315, 0.254, 0.347)
@@ -100,26 +100,52 @@ final class MathNotesFlow: XCTestCase {
             app.buttons["insertMathPlot"].tap()
         }
         XCTAssertTrue(waitForMath("Graph v = t", on: paper))
-        // Tap the graph itself with the pen tool still active.
-        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.422, dy: 0.50)).tap()
-        let zoomIn = app.buttons["Zoom in"]
-        XCTAssertTrue(zoomIn.waitForExistence(timeout: 5))
-        zoomIn.tap()
-        let range = app.staticTexts["plotRange"]
-        XCTAssertEqual(range.label, "Axis range ±5")
-        app.buttons["Zoom out"].tap()
-        XCTAssertEqual(range.label, "Axis range ±10")
-        zoomIn.tap()
-        capture("Zoomed handwritten graph", app: app)
-        app.buttons["savePlotZoom"].tap()
-
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Write with Apple Pencil"].firstMatch.tap()
+        let canvas = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        let graph = app.descendants(matching: .any)["inlinePlot"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(graph.value as? String, "Axis range ±10")
+        let initial = graph.frame
+        let strokeCount = canvas.label
+        let middle = graph.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 67, dy: 53)))
+        XCTAssertEqual(graph.frame.minX - initial.minX, 67, accuracy: 4)
+        XCTAssertEqual(graph.frame.minY - initial.minY, 53, accuracy: 4)
+        XCTAssertEqual(canvas.label, strokeCount)
+        graph.pinch(withScale: 1.8, velocity: 1.4)
+        let zoomedValue = try XCTUnwrap(graph.value as? String)
+        let smaller = try XCTUnwrap(Double(zoomedValue.replacingOccurrences(of: "Axis range ±", with: "")))
+        XCTAssertLessThan(smaller, 9.5)
+        graph.pinch(withScale: 0.7, velocity: -1)
+        let larger = try XCTUnwrap(Double((graph.value as? String ?? "").replacingOccurrences(of: "Axis range ±", with: "")))
+        XCTAssertGreaterThan(larger, smaller)
+        let saved = graph.value as? String
+        // Page padding and scroll offset can change when reopening the editor.
+        let savedX = (graph.frame.minX - canvas.frame.minX) / canvas.frame.width
+        let savedY = (graph.frame.minY - canvas.frame.minY) / canvas.frame.height
+        XCTAssertTrue(app.buttons["Pen"].isSelected)
+        XCTAssertFalse(app.buttons["savePlotZoom"].exists)
+        capture("Moving and zooming a graph on the page", app: app)
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(graph.value as? String, zoomedValue)
+        app.buttons["Redo"].tap()
+        XCTAssertEqual(graph.value as? String, saved)
         reopen(app)
-        app.buttons["openPlotZoom"].tap()
-        XCTAssertEqual(range.label, "Axis range ±5")
-        zoomIn.tap()
-        app.buttons["Cancel"].tap()
-        app.buttons["openPlotZoom"].tap()
-        XCTAssertEqual(range.label, "Axis range ±5")
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(graph.value as? String, saved)
+        XCTAssertEqual((graph.frame.minX - canvas.frame.minX) / canvas.frame.width, savedX, accuracy: 0.003)
+        XCTAssertEqual((graph.frame.minY - canvas.frame.minY) / canvas.frame.height, savedY, accuracy: 0.003)
+
+        app.buttons["Add page"].tap()
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.24))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.82))
+        high.press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 5))
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Pen"].isSelected)
     }
 
     private func notebook() throws -> (XCUIApplication, XCUIElement) {
