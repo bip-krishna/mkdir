@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 struct MathPlot {
@@ -94,8 +95,8 @@ private extension MathPlot {
         marks += caption(number, x: side - 14, y: middle + 7)
         marks += caption(number, x: middle - 16, y: 0)
         marks += caption("-" + number, x: middle - 19, y: side - 7)
-        marks += caption("x", x: side + 5, y: middle - 4)
-        marks += caption("y", x: middle + 6, y: -5)
+        marks += caption(function.argument, x: side + 5, y: middle - 4)
+        marks += caption(function.output, x: middle + 6, y: -5)
         marks += caption("0", x: middle + 5, y: middle + 7)
         for segment in segments {
             let points = segment.map { CGPoint(x: middle * (1 + $0.x / limit),
@@ -136,7 +137,16 @@ private enum MathLettering {
         var result: [Mark] = []
         for character in text {
             if character == " " { cursor += 4 * scale; continue }
-            guard let paths = glyphs[character] else { return [] }
+            guard let paths = glyphs[character] else {
+                guard character.isLetter, let outline = letter(character, height: height) else { return [] }
+                for path in outline.paths {
+                    result.append(Mark(points: path.map { CGPoint(x: cursor + $0.x, y: $0.y) },
+                                       pigment: pigment, width: min(width, height * 0.065),
+                                       highlighted: false, generatedMath: true))
+                }
+                cursor += outline.advance
+                continue
+            }
             result += paths.map { path in
                 let points = path.map { CGPoint(x: cursor + $0.0 * scale, y: $0.1 * scale) }
                 return Mark(points: points, pigment: pigment, width: width, highlighted: false, generatedMath: true)
@@ -144,5 +154,58 @@ private enum MathLettering {
             cursor += (character == "." || character == "," ? 4.5 : 9) * scale
         }
         return result
+    }
+
+    // Convert Folio's handwriting face into ordinary on-page ink, including fallback fonts
+    // selected by Core Text for scripts outside that face.
+    private static func letter(_ character: Character, height: CGFloat) -> (paths: [[CGPoint]], advance: CGFloat)? {
+        let string = String(character) as CFString
+        let face = CTFontCreateWithName("BradleyHandITCTT-Bold" as CFString, height * 1.4, nil)
+        let font = CTFontCreateForString(face, string, CFRange(location: 0, length: CFStringGetLength(string)))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(character), attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font
+        ]))
+        var paths: [[CGPoint]] = []
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            for i in 0..<CTRunGetGlyphCount(run) {
+                var glyph: CGGlyph = 0
+                var position = CGPoint.zero
+                let range = CFRange(location: i, length: 1)
+                CTRunGetGlyphs(run, range, &glyph)
+                CTRunGetPositions(run, range, &position)
+                guard let shape = CTFontCreatePathForGlyph(font, glyph, nil) else { return nil }
+                var points: [CGPoint] = []
+                shape.applyWithBlock { element in
+                    let curve = element.pointee
+                    func point(_ i: Int) -> CGPoint {
+                        CGPoint(x: curve.points[i].x + position.x, y: height - curve.points[i].y - position.y)
+                    }
+                    switch curve.type {
+                    case .moveToPoint:
+                        if !points.isEmpty { paths.append(points) }
+                        points = [point(0)]
+                    case .addLineToPoint: points.append(point(0))
+                    case .addQuadCurveToPoint, .addCurveToPoint:
+                        guard let start = points.last else { return }
+                        let controls = [start] + (curve.type == .addCurveToPoint ? [point(0), point(1), point(2)] : [point(0), point(1)])
+                        for step in 1...6 {
+                            let t = CGFloat(step) / 6
+                            var polygon = controls
+                            while polygon.count > 1 {
+                                polygon = zip(polygon, polygon.dropFirst()).map { a, b in
+                                    CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                                }
+                            }
+                            points.append(polygon[0])
+                        }
+                    case .closeSubpath:
+                        if let start = points.first { points.append(start); paths.append(points); points = [] }
+                    @unknown default: break
+                    }
+                }
+                if !points.isEmpty { paths.append(points) }
+            }
+        }
+        return paths.isEmpty ? nil : (paths, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + height * 0.08)
     }
 }

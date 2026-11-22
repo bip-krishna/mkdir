@@ -16,25 +16,38 @@ struct PageMath {
         let sides = MathCalculation.normalized(input.lowercased()).components(separatedBy: "=")
             .map { $0.trimmingCharacters(in: .whitespaces) }
         guard sides.count == 2, !sides[0].isEmpty, !sides[1].isEmpty else { return nil }
-        let left = Self.algebra(sides[0])
-        let right = Self.algebra(sides[1])
-        guard let left, let right else { return nil }
-
-        if left == "y" || right == "y" {
-            let function = left == "y" ? right : left
-            guard let graph = MathFunction(expression: function, title: "y = " + function, usesResidual: false) else { return nil }
-            self.init(answer: nil, graph: graph, isEquation: true)
-        } else {
-            let residual = "(\(left)) - (\(right))"
-            guard let graph = MathFunction(expression: residual, title: "y = " + residual, usesResidual: true),
-                  graph.dependsOnX else { return nil }
-            guard let solution = Quadratic.evaluate(graph.expression)?.solutions else {
-                self.init(answer: nil, message: "Find approximate solutions where the curve crosses or touches the x-axis.",
-                          graph: graph, isEquation: true)
+        // An explicit function signature also specifies the axis for a constant function.
+        for (signature, body) in [(sides[0], sides[1]), (sides[1], sides[0])] {
+            if let match = signature.wholeMatch(of: /([\p{L}]+)\s*\(\s*([\p{L}]+)\s*\)/),
+               !Self.functions.contains(String(match.1)), let expression = Self.algebra(body) {
+                let name = String(match.1), argument = String(match.2)
+                guard name != argument, argument != "pi", !Self.functions.contains(argument),
+                      let graph = MathFunction(expression: expression, output: name, argument: argument,
+                                               title: signature + " = " + body, usesResidual: false) else { return nil }
+                self.init(answer: nil, graph: graph, isEquation: true)
                 return
             }
-            self.init(answer: solution.answer, message: solution.message, graph: graph, isEquation: true)
         }
+
+        guard let left = Self.algebra(sides[0]), let right = Self.algebra(sides[1]) else { return nil }
+        // Keep y as the ordinate for the familiar x = y and y = constant cases.
+        let pairs = right == "y" ? [(right, left), (left, right)] : [(left, right), (right, left)]
+        for (output, formula) in pairs where Self.isName(output) {
+            if let graph = MathFunction(expression: formula, output: output, title: output + " = " + formula, usesResidual: false),
+               graph.argument != output, graph.hasVariable || output == "y" {
+                self.init(answer: nil, graph: graph, isEquation: true)
+                return
+            }
+        }
+        let residual = "(\(left)) - (\(right))"
+        guard let graph = MathFunction(expression: residual, output: "residual", title: residual, usesResidual: true),
+              graph.hasVariable else { return nil }
+        guard let solution = Quadratic.evaluate(graph.expression, variable: graph.argument)?.solutions(for: graph.argument) else {
+            self.init(answer: nil, message: "Find approximate solutions where the curve crosses or touches the horizontal axis.",
+                      graph: graph, isEquation: true)
+            return
+        }
+        self.init(answer: solution.answer, message: solution.message, graph: graph, isEquation: true)
     }
 
     private init(answer: String?, message: String? = nil, graph: MathFunction?, isEquation: Bool) {
@@ -44,11 +57,30 @@ struct PageMath {
         self.isEquation = isEquation
     }
 
+    private static let functions: Set<String> = ["sqrt", "abs", "sin", "cos", "tan", "log", "log10", "exp", "pow"]
+
+    private static func isName(_ text: String) -> Bool {
+        !text.isEmpty && text.allSatisfy(\.isLetter) && text != "pi" && !functions.contains(text)
+    }
+
     private static func algebra(_ input: String) -> String? {
-        guard MathCalculation.isAllowed(input) else { return nil }
-        return input
-            .replacingOccurrences(of: #"(?<=[0-9)])\s*(?=[xy(])"#, with: "*", options: .regularExpression)
-            .replacingOccurrences(of: #"(?<=[xy])\s*(?=\()"#, with: "*", options: .regularExpression)
+        guard input.range(of: #"^[\p{L}0-9.,+*/^() -]+\z"#, options: .regularExpression) != nil else { return nil }
+        // Insert omitted multiplication without changing a function call or a named variable.
+        let tokens = input.matches(of: /log10|[\p{L}]+|[0-9.]+|[^\s]/).map { String($0.output) }
+        var result = ""
+        var previous = ""
+        for token in tokens {
+            let beforeValue = previous.last?.isNumber == true || previous == ")" || isName(previous) || previous == "pi"
+            let nextValue = token.first?.isLetter == true || token == "("
+            if beforeValue && nextValue && !functions.contains(previous) {
+                // A multi-letter call must name a supported function.
+                if token == "(", isName(previous), previous.count > 1 { return nil }
+                result += "*"
+            }
+            result += token
+            previous = token
+        }
+        return result
     }
 }
 
@@ -56,22 +88,32 @@ struct MathFunction {
     let expression: ParsedExpression
     let title: String
     let usesResidual: Bool
+    let argument: String
+    let output: String
 
-    var dependsOnX: Bool { expression.symbols.contains(.variable("x")) }
+    var hasVariable: Bool { expression.symbols.contains(.variable(argument)) }
 
-    init?(expression: String, title: String, usesResidual: Bool) {
+    init?(expression: String, output: String, argument specified: String? = nil, title: String, usesResidual: Bool) {
         guard let conventional = MathCalculation.expandingPowers(expression) else { return nil }
         let parsed = NumericExpression.parse(conventional, usingCache: false)
-        guard parsed.error == nil, parsed.symbols.allSatisfy(Self.isSupported) else { return nil }
+        let variables = parsed.symbols.compactMap { symbol -> String? in
+            if case let .variable(name) = symbol, name != "pi" { return name }
+            return nil
+        }
+        guard parsed.error == nil, variables.count <= 1,
+              specified == nil || variables.first == nil || variables.first == specified,
+              parsed.symbols.allSatisfy(Self.isSupported) else { return nil }
+        self.argument = specified ?? variables.first ?? "x"
+        self.output = usesResidual ? (self.argument == "y" ? "r" : "y") : output
         self.expression = parsed
-        self.title = title
+        self.title = usesResidual ? self.output + " = " + title : title
         self.usesResidual = usesResidual
     }
 
     func samples(in range: ClosedRange<Double>) -> [[CGPoint]] {
         let step = (range.upperBound - range.lowerBound) / 240
         var x = range.lowerBound
-        let function = NumericExpression(expression, symbols: [.variable("x"): { _ in x }])
+        let function = NumericExpression(expression, symbols: [.variable(argument): { _ in x }])
         var segments = [[CGPoint]]()
         var segment = [CGPoint]()
         for column in 0...240 {
@@ -94,7 +136,7 @@ struct MathFunction {
 
     private static func isSupported(_ symbol: NumericExpression.Symbol) -> Bool {
         switch symbol {
-        case .variable(let name): ["x", "pi"].contains(name)
+        case .variable(let name): name.allSatisfy(\.isLetter)
         case .infix(let name): ["+", "-", "*", "/"].contains(name)
         case .prefix(let name): ["+", "-"].contains(name)
         case .function(let name, let arity):
@@ -112,8 +154,8 @@ private struct Quadratic {
 
     private enum Unsupported: Error { case expression }
 
-    static func evaluate(_ input: ParsedExpression) -> Self? {
-        let expression = AnyExpression(input, options: .pureSymbols, constants: ["x": Self(b: 1)], symbols: [
+    static func evaluate(_ input: ParsedExpression, variable: String) -> Self? {
+        let expression = AnyExpression(input, options: .pureSymbols, constants: [variable: Self(b: 1)], symbols: [
             .infix("+"): combine { $0.adding($1) },
             .infix("-"): combine { $0.adding($1.scaled(by: -1)) },
             .prefix("-"): { try polynomial($0[0]).scaled(by: -1) },
@@ -139,9 +181,9 @@ private struct Quadratic {
         return result
     }
 
-    var solutions: (answer: String?, message: String?) {
+    func solutions(for variable: String) -> (answer: String?, message: String?) {
         let scale = max(abs(a), abs(b), abs(c))
-        guard scale != 0 else { return (nil, "Every real x is a solution.") }
+        guard scale != 0 else { return (nil, "Every real \(variable) is a solution.") }
         let a = a / scale, b = b / scale, c = c / scale
         var roots: [Double]
         if a == 0 {
@@ -160,7 +202,7 @@ private struct Quadratic {
         }
         guard roots.allSatisfy(\.isFinite) else { return (nil, "The solution is outside the supported number range.") }
         let formatted = roots.map(MathCalculation.format)
-        return ("x = " + formatted.joined(separator: ", "), nil)
+        return (variable + " = " + formatted.joined(separator: ", "), nil)
     }
 
     private static func polynomial(_ number: Any) throws -> Self {

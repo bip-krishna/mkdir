@@ -7,7 +7,7 @@ struct MathEquationTests {
         ("x² = 9", "x = -3, 3"),
         ("(x - 3)^2 = 0", "x = 3"),
         ("x / 2 = sqrt(9)", "x = 6"),
-        ("x = 0", "x = 0"),
+        ("x = 0", "x = 0"), ("3t+2=14", "t = 4"), ("2θ=6", "θ = 3"), ("2speed = 10", "speed = 5"),
         ("-x^2 = -4", "x = -2, 2"),
         ("(x+1)^2 = 4", "x = -3, 1")
     ])
@@ -22,7 +22,12 @@ struct MathEquationTests {
         #expect(PageMath("x^3 = 8")?.graph?.usesResidual == true)
         #expect(PageMath("y = sin(x)")?.graph?.usesResidual == false)
         #expect(PageMath("y = 2")?.graph?.usesResidual == false)
-        #expect(PageMath("y = y + 2") == nil)
+        #expect(PageMath("y = y + 2")?.message == "No real solution.")
+        #expect(PageMath("h=3t²")?.graph?.argument == "t")
+        #expect(PageMath("h=3t²")?.graph?.output == "h")
+        #expect(PageMath("f(t)=sin(t)")?.graph?.argument == "t")
+        #expect(PageMath("distance=2time")?.graph?.argument == "time")
+        #expect(PageMath("v=a+b") == nil)
         #expect(PageMath("y = random()") == nil)
     }
 
