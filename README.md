@@ -47,9 +47,19 @@ The pen and highlighter keep independent colors and widths. Tap a swatch or widt
 
 ## Direct Google Drive access
 
-Open **Cloud Files → Connect Google Drive**, sign in in the system browser, and select one or more PDFs in Google’s picker. Back in Folio, tap a PDF to open it in the editor. Writable PDFs save back to the same Drive item. Read-only PDFs open as local copies when Drive allows downloads. Use **Choose PDFs…** to add more. The direct connection works without the Google Drive app. [See Cloud Files on iPad](docs/screenshots/ipad-cloud-files.png)
+Open **Cloud Files → Sign in with Google**. Folio remembers your account on this device. Tap **Choose PDFs…** when you want to grant Folio access to PDFs in Google Drive, then tap a selected PDF to open it in the editor. Writable PDFs save back to the same Drive item. Read-only PDFs open as local copies when Drive allows downloads. Use **Choose PDFs…** to add more. The direct connection works without the Google Drive app. [See Cloud Files on iPad](docs/screenshots/ipad-cloud-files.png)
 
 Folio requests Google’s `drive.file` permission for the files you select. The existing local save queue keeps unsent edits. Before each upload, Folio checks whether the Drive PDF changed and stops if it detects another edit. Simultaneous edits can race, and Folio does not merge them. [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google Picker](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker)
+
+### Sync Folio notebooks between devices
+
+1. Sign in to Google from **Cloud Files**.
+2. Open a notebook you created in Folio. Tap the cloud button near **Export PDF**, then choose **Sync with Google Drive**. Folio saves an editable `.folio` file in **My Drive → Folio Notebooks** and uploads subsequent edits automatically. [See the iPad notebook sync menu](docs/screenshots/ipad-notebook-sync.png)
+3. Sign in with the same account on a second Folio device. Open the notebook from **Cloud Files → Folio notebooks**. After it downloads, you can also find it on that device’s bookshelf.
+
+Sync is enabled per notebook. Pending edits stay on the device and retry when Folio can reach Drive. Open the notebook from Cloud Files to check the current Drive version before editing. If Folio detects a different Drive version while you have local edits, it pauses uploads. To keep both versions, choose **Import Drive version as a copy** from the notebook’s menu in Cloud Files. Deleting a local notebook leaves its Drive file available.
+
+Google’s **External → Testing** setting makes Drive refresh tokens expire after seven days. Reconnect from Cloud Files when that happens. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2/#expiration)
 
 ### Configure a development build
 
@@ -92,4 +102,4 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible after reopening, one finger can scroll across a page boundary with Pen selected, Endless paper saves edited sections, and the circular toolkit changes tools, colors, and widths. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
-A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified. For direct Google Drive, tests cover the picker callback, paginated PDF listing, same-file updates, and the linked notebook save queue using test responses. A live sign-in and upload require a configured client.
+A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified. For direct Google Drive, tests cover the picker callback, paginated PDF listing, same-file updates, the linked PDF save queue, and uploads, downloads, retries, and conflicts between two notebook libraries using test responses. A live sign-in and upload require a configured client.
