@@ -1,9 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Shelf: View {
     @Environment(Library.self) private var library
     @State private var route: [UUID] = []
     @State private var creating = false
+    @State private var pickingPDF = false
+    @State private var readingPDF = false
     @State private var query = ""
     var body: some View {
         NavigationStack(path: $route) {
@@ -15,6 +18,9 @@ struct Shelf: View {
                             Text("Notebooks").font(.system(size: 44, weight: .medium, design: .serif))
                         }
                         Spacer()
+                        Button { pickingPDF = true } label: {
+                            Image(systemName: "rectangle.and.paperclip").font(.title3).frame(width: 40, height: 40)
+                        }.buttonStyle(.plain).accessibilityLabel("Import PDF").help("Import PDF").keyboardShortcut("i", modifiers: [.command, .shift])
                         Button { creating = true } label: { Image(systemName: "plus").font(.title3.bold()).frame(width: 40, height: 40) }
                             .buttonStyle(.plain).foregroundStyle(Color.parchment).background(Color.graphite, in: Circle())
                             .accessibilityLabel("New notebook").keyboardShortcut("n", modifiers: [.command, .shift])
@@ -37,13 +43,28 @@ struct Shelf: View {
                         }
                     }
                 }.padding(24).frame(maxWidth: 1080)
+                .environment(\.colorScheme, .light)
             }
             .frame(maxWidth: .infinity).background(Color.parchment).foregroundStyle(Color.graphite)
             .navigationDestination(for: UUID.self) { id in
-                if let index = library.books.firstIndex(where: { $0.id == id }) {
-                    Editor(book: Binding(get: { library.books.first(where: { $0.id == id }) ?? library.books[index] }, set: { library.update($0) }))
+                if let current = library.books.first(where: { $0.id == id }) {
+                    Editor(book: Binding(get: { library.books.first(where: { $0.id == id }) ?? current }, set: { library.update($0) }))
                         .onDisappear { library.flushAll() }
                 }
+            }
+        }
+        .disabled(readingPDF)
+        .overlay { if readingPDF { ProgressView("Importing PDF…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+        .fileImporter(isPresented: $pickingPDF, allowedContentTypes: [.pdf]) { result in
+            Task {
+                readingPDF = true
+                defer { readingPDF = false }
+                do {
+                    let imported = try await PDFExchange.readFile(result.get())
+                    try library.importPDF(imported)
+                    route.append(imported.book.id)
+                } catch where (error as NSError).code == NSUserCancelledError { }
+                catch { library.problem = error.localizedDescription }
             }
         }
         .sheet(isPresented: $creating) {

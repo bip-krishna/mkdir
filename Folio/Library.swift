@@ -25,7 +25,9 @@ struct Leaf: Identifiable, Codable {
     var text = ""
     // Earlier notebooks have no ink layer.
     var ink: [Mark]?
-    var size: CGSize { CGSize(width: 612, height: 792) }
+    var pdfPage: Int?
+    var pdfSize: CGSize?
+    var size: CGSize { pdfSize ?? CGSize(width: 612, height: 792) }
 }
 
 struct Book: Identifiable, Codable {
@@ -70,7 +72,19 @@ final class Library {
         return insert(book) ? book.id : nil
     }
 
-    func insert(_ book: Book) -> Bool {
+    func sourceURL(for id: UUID) -> URL { directory.appending(path: id.uuidString + ".pdf") }
+
+    func importPDF(_ pdf: ImportedPDF) throws {
+        let url = sourceURL(for: pdf.book.id)
+        try pdf.data.write(to: url, options: .atomic)
+        do { try write(pdf.book) } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        books.insert(pdf.book, at: 0)
+    }
+
+    private func insert(_ book: Book) -> Bool {
         do {
             try write(book)
             books.insert(book, at: 0)

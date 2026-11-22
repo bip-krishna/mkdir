@@ -66,7 +66,7 @@ enum Paper {
     }
 
     // The renderer uses page points with the origin at the upper-left.
-    static func draw(_ page: Leaf, in ctx: CGContext, draft: Mark? = nil) {
+    static func draw(_ page: Leaf, in ctx: CGContext, draft: Mark? = nil, source: CGPDFPage? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let size = page.size, rect = CGRect(origin: .zero, size: size)
@@ -92,6 +92,16 @@ enum Paper {
             for y in stride(from: 20, to: size.height, by: 20) {
                 for x in stride(from: 20, to: size.width, by: 20) { ctx.fillEllipse(in: CGRect(x: x, y: y, width: 1.7, height: 1.7)) }
             }
+        }
+        if let source {
+            ctx.saveGState()
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(rect)
+            ctx.translateBy(x: 0, y: size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.concatenate(source.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+            ctx.drawPDFPage(source)
+            ctx.restoreGState()
         }
         if !page.text.isEmpty {
             ctx.saveGState()
@@ -128,11 +138,12 @@ enum Paper {
 struct PagePreview: View {
     let page: Leaf
     var draft: Mark?
+    var source: CGPDFPage?
     var body: some View {
         Canvas { canvas, size in
             canvas.withCGContext { ctx in
                 ctx.scaleBy(x: size.width/page.size.width, y: size.height/page.size.height)
-                Paper.draw(page, in: ctx, draft: draft)
+                Paper.draw(page, in: ctx, draft: draft, source: source)
             }
         }.aspectRatio(page.size, contentMode: .fit)
     }

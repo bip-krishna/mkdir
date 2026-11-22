@@ -1,7 +1,13 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Editor: View {
     @Binding var book: Book
+    @Environment(Library.self) private var library
+    @State private var source: CGPDFDocument?
+    @State private var exportFile: PDFFile?
+    @State private var choosingDestination = false
+    @State private var exporting = false
     @State private var pageIndex = 0
     @State private var tool = Tool.pen
     @State private var pigment = Pigment.graphite
@@ -39,6 +45,29 @@ struct Editor: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onAppear {
+            if book.pages.contains(where: { $0.pdfPage != nil }) {
+                source = CGPDFDocument(library.sourceURL(for: book.id) as CFURL)
+                if source == nil { library.problem = PDFIssue.missingSource.localizedDescription }
+            }
+        }
+        .toolbar {
+            Button {
+                Task {
+                    exporting = true
+                    defer { exporting = false }
+                    do {
+                        exportFile = try await PDFExchange.export(book, sourceURL: library.sourceURL(for: book.id))
+                        choosingDestination = true
+                    } catch { library.problem = error.localizedDescription }
+                }
+            } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }
+            .disabled(exporting).help("Export PDF").keyboardShortcut("e", modifiers: [.command, .shift])
+        }
+        .fileExporter(isPresented: $choosingDestination, document: exportFile, contentType: .pdf, defaultFilename: book.title) { result in
+            exportFile = nil
+            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
+        }
         .sheet(isPresented: $typing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Page text").font(.system(.title, design: .serif))
@@ -67,7 +96,7 @@ struct Editor: View {
                 ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, leaf in
                     Button { select(index) } label: {
                         VStack(spacing: 4) {
-                            PagePreview(page: leaf).frame(width: 76, height: 98)
+                            PagePreview(page: leaf, source: leaf.pdfPage.flatMap { source?.page(at: $0) }).frame(width: 76, height: 98)
                             Text("\(index + 1)").font(.caption.monospacedDigit())
                         }.padding(6).frame(maxWidth: .infinity)
                             .background(pageIndex == index ? Color.vermilion.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
@@ -100,7 +129,7 @@ struct Editor: View {
                     Picker("Page zoom", selection: $zoom) { Text("Fit width").tag(CGFloat(1)); Text("150%").tag(CGFloat(1.5)); Text("200%").tag(CGFloat(2)) }
                     Picker("Paper", selection: Binding(get: { page.stock }, set: { var next = page; next.stock = $0; commit(next) })) {
                         ForEach(Stock.allCases) { Text($0.label).tag($0) }
-                    }
+                    }.disabled(page.pdfPage != nil)
                 } label: { Image(systemName: "slider.horizontal.3").padding(8) }.accessibilityLabel("Page settings").help("Paper and zoom")
             }.buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 3)
         }
@@ -114,7 +143,7 @@ struct Editor: View {
                 ZStack {
                     var visible = page
                     let _ = visible.ink?.removeAll { erasures.contains($0.id) }
-                    PagePreview(page: visible, draft: draft)
+                    PagePreview(page: visible, draft: draft, source: page.pdfPage.flatMap { source?.page(at: $0) })
                     if tool != .hand {
                         InkInput(move: { points in sample(points, scale: page.size.width / width) }, finish: finish)
                             .accessibilityLabel("Drawing surface")
