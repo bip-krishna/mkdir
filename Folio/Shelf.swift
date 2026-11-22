@@ -32,8 +32,7 @@ struct Shelf: View {
     @Environment(Library.self) private var library
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var route: [UUID] = []
-    @State private var creating = false
-    @State private var startingPaper = Stock.ruled
+    @State private var startingPaper: Stock?
     @State private var linkSelection = false
     @State private var pickingPDF = false
     @State private var readingPDF = false
@@ -132,10 +131,10 @@ struct Shelf: View {
                 catch { library.problem = error.localizedDescription }
             }
         }
-        .sheet(isPresented: $creating) {
-            NewBook(stock: startingPaper) { title, cover, stock in
+        .sheet(item: $startingPaper) { paper in
+            NewBook(stock: paper) { title, cover, stock in
                 if let id = library.create(title: title, cover: cover, stock: stock) {
-                    creating = false
+                    startingPaper = nil
                     route.append(id)
                 }
             }
@@ -156,7 +155,6 @@ struct Shelf: View {
 
     private func newNotebook(_ paper: Stock = .ruled) {
         startingPaper = paper
-        creating = true
     }
 
     private var indexRail: some View {
