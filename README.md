@@ -13,6 +13,8 @@ The sample *Botanical studies* notebook shows how Folio adapts from an iPhone to
 
 The text tool places the cursor beside the sketch to type “leaf tip.” [Typing on iPhone](docs/screenshots/iphone-inline-text.png) · [Typing on iPad](docs/screenshots/ipad-inline-text.png)
 
+The *Ink studies* notebook shows the same sample path in cobalt Monoline, white Pen, and rose Fountain on Midnight dots. Each curve uses the same changes in pressure so you can compare the tips. [Compare the three pen tips on iPad](docs/screenshots/ipad-handwriting.png) · [See the brush controls](docs/screenshots/ipad-brush-options.png)
+
 ## Run
 
 Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** or an iPhone or iPad simulator, and press **⌘R**. Use **⌘U** to run the tests. For a personal iPhone or iPad, choose your development team in the Folio target’s **Signing & Capabilities** settings before running. Development used Xcode 27.2. Deployment targets are iOS/iPadOS 17 and macOS 14.
@@ -21,7 +23,9 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 - Choose **New** on iPhone or **New notebook** in a wide window. Pick an illustrated cover and paper, or start from a paper sample in the **Paper tray**.
 - Use **Bookshelf** to search or sort your notebooks. **Linked PDFs** shows documents that save back to their original files. Long-press or secondary-click a cover to rename or delete a notebook.
-- Select the pen, highlighter, or stroke eraser to mark a page. Choose the ink swatch for pen width and color. Undo and redo apply to the current page during editing.
+- Tap the active **Pen** or **Highlight** tool to open its options. The swatch in the toolbar shows its current ink and width. iPad and Mac also keep favorite colors and three widths on screen while you write.
+- Choose **Lasso** and circle handwriting, or tap a single stroke. Drag the selection to move it, or choose **Delete**. Undo and redo cover ink, selections, and typed edits on the current page.
+- Pick **Midnight dots** in the Paper tray or Page settings for a dark writing surface. It starts with cobalt pen ink and light typed text. The pen remembers separate colors for light and dark paper.
 - Choose the **Text** tool, then tap or click where you want to type. Tap existing text to edit it. Each block saves as you type. **Done** dismisses the caret. Use **Add page** for a new sheet.
 - Select the hand to pan. Page settings offer zoom levels. A page rail appears in wider windows, and the bottom controls work in compact layouts.
 - Choose **Open PDF → Import a copy** on the shelf for a local working copy. Export from the editor to create a PDF with the visible pages, text, and marks. The original notebook keeps its editable strokes. PDF exports are for reading and sharing; interactive forms and links are not preserved.
@@ -29,7 +33,9 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 ## Write with Apple Pencil on iPad
 
-Choose **Pen** in the floating tool pill. Light pressure makes a fine line and firmer pressure makes a thicker one. Short strokes and dots work for punctuation. The highlighter keeps an even width. The pill uses Liquid Glass on iPadOS 26 and later and switches to an opaque paper surface when Reduce Transparency is on.
+Folio uses PencilKit for live ink on iPad and iPhone. **Monoline** starts with an even width. Choose **Pen** or **Fountain** in the brush options for a pressure-sensitive line. The notebook keeps the original stroke curve and tip as you change pages, zoom, or reopen the app. Linked PDFs include an editable ink path and the stroke’s rendered appearance.
+
+The pen and highlighter keep independent colors and widths. Tap a swatch or width dot for a quick change. The **+** color well opens the system color picker, and each brush remembers its most recent custom color. Open the brush options for the full palette and width slider. The floating pill uses Liquid Glass on iPadOS 26 and later. [iPad brush options](docs/screenshots/ipad-brush-options.png)
 
 - **Double tap** the side of Apple Pencil Pro or Apple Pencil (2nd generation). Choose **Switch Between Current Tool and Eraser** in iPad Settings to erase a stroke and double tap back to your writing tool.
 - **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected. Choose a tool, ink color, or pen width. When the Pencil tip is hovering over the canvas, Folio places the palette near it.
@@ -58,6 +64,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-The Xcode UI suite switches tools in the pill, types in two places, draws a stroke, checks undo and redo, adds a page, and reopens the notebook. It also checks paper selection and the Mac file picker. Unit tests exercise Pencil gesture preferences, pressure changes, old notebooks, and the widths and positions of ink paths in a reopened linked PDF. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
+The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible across the page after reopening. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
 A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.
