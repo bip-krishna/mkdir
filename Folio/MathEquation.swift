@@ -59,7 +59,7 @@ struct PageMath {
 
     private static let functions: Set<String> = ["sqrt", "abs", "sin", "cos", "tan", "log", "log10", "exp", "pow"]
 
-    private static func isName(_ text: String) -> Bool {
+    fileprivate static func isName(_ text: String) -> Bool {
         !text.isEmpty && text.allSatisfy(\.isLetter) && text != "pi" && !functions.contains(text)
     }
 
@@ -136,7 +136,7 @@ struct MathFunction {
 
     private static func isSupported(_ symbol: NumericExpression.Symbol) -> Bool {
         switch symbol {
-        case .variable(let name): name.allSatisfy(\.isLetter)
+        case .variable(let name): name == "pi" || PageMath.isName(name)
         case .infix(let name): ["+", "-", "*", "/"].contains(name)
         case .prefix(let name): ["+", "-"].contains(name)
         case .function(let name, let arity):

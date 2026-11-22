@@ -41,4 +41,12 @@ struct MathEquationTests {
         #expect(segments.first?.allSatisfy { $0.x < 0 && $0.y < 0 } == true)
         #expect(segments.last?.allSatisfy { $0.x > 0 && $0.y > 0 } == true)
     }
+
+    @Test func offersDistinctVariableReadingsForReview() {
+        let reading = MathReading(native: "v=t", optical: "u=t", alternatives: ["V = T", "v=θ"])
+        #expect(reading.needsReview)
+        #expect(reading.alternatives == ["v=t", "v=θ"])
+        let recovered = MathReading(native: "?", optical: nil, alternatives: ["h=2t"])
+        #expect(recovered.needsReview && recovered.input == "h=2t")
+    }
 }

@@ -101,59 +101,53 @@ struct MathReading {
     let input: String
     let needsReview: Bool
 
-    init(native: String?, optical: String?) {
-        let nativeMath = native.flatMap(PageMath.init)
-        let opticalMath = optical.flatMap(PageMath.init)
-        if opticalMath != nil { input = optical ?? "" }
-        else if nativeMath != nil { input = native ?? "" }
-        else { input = optical ?? native ?? "" }
+    let alternatives: [String]
 
-        if let nativeMath, let opticalMath, let native, let optical {
-            if nativeMath.isEquation || opticalMath.isEquation {
-                needsReview = MathCalculation.normalized(native.lowercased()).filter { !$0.isWhitespace } !=
-                    MathCalculation.normalized(optical.lowercased()).filter { !$0.isWhitespace }
-            } else {
-                needsReview = nativeMath.answer != opticalMath.answer
-            }
+    init(native: String?, optical: String?, alternatives: [String] = []) {
+        let firstPass = [optical, native].compactMap { $0 }
+        var seen: Set<String> = []
+        let valid = (firstPass + alternatives).filter {
+            let key = MathCalculation.normalized($0.lowercased()).filter { !$0.isWhitespace }
+            return seen.insert(key).inserted && PageMath($0) != nil
+        }
+        input = valid.first ?? firstPass.first ?? ""
+        self.alternatives = Array(valid.dropFirst().prefix(4))
+        if let native, let optical, let a = PageMath(native), let b = PageMath(optical) {
+            needsReview = a.isEquation || b.isEquation ?
+                MathCalculation.normalized(native.lowercased()).filter { !$0.isWhitespace } !=
+                MathCalculation.normalized(optical.lowercased()).filter { !$0.isWhitespace } : a.answer != b.answer
         } else {
-            needsReview = false
+            needsReview = valid.first.map { !firstPass.contains($0) } ?? true
         }
     }
+
 }
 
 enum MathHandwriting {
     @concurrent static func read(_ row: MathInkRow) async -> MathReading {
         let left = await candidates(row.expression)
         guard !row.rightSide.isEmpty, !Task.isCancelled else {
-            return MathReading(native: left.native, optical: left.optical)
+            return MathReading(native: left.native, optical: left.optical.first, alternatives: left.optical)
         }
         let right = await candidates(row.rightSide)
-        func join(_ a: String?, _ b: String?) -> String? {
-            guard let a, let b else { return nil }
-            return a + " = " + b
+        func join(_ lhs: String?, _ rhs: String?) -> String? {
+            guard let lhs, let rhs else { return nil }
+            return lhs + " = " + rhs
         }
-        let split = MathReading(native: join(left.native, right.native), optical: join(left.optical, right.optical))
-        if PageMath(split.input) != nil { return split }
-        let mixedCandidates = [join(left.optical, right.native), join(left.native, right.optical)]
-        let mixed = mixedCandidates.compactMap { $0 }.first { PageMath($0) != nil }
-        if let mixed { return MathReading(native: mixed, optical: nil) }
+        let lhs = left.optical + [left.native, variableGlyph(row.expression)].compactMap { $0 }
+        let rhs = right.optical + [right.native, variableGlyph(row.rightSide)].compactMap { $0 }
+        let alternatives = lhs.flatMap { a in rhs.map { a + " = " + $0 } }
+        let native = join(left.native, right.native)
+        let optical = join(left.optical.first, right.optical.first)
+        let split = MathReading(native: native, optical: optical, alternatives: alternatives)
+        if PageMath(split.input) != nil && !split.needsReview { return split }
+        // A loosely written letter often reads better in the context of the full equation.
         let whole = await candidates(row.source)
-        let wholeReading = MathReading(native: whole.native, optical: whole.optical)
-        if PageMath(wholeReading.input) != nil { return wholeReading }
-
-        // Short isolated x and y glyphs sometimes produce no OCR result.
-        let leftGlyph = variableGlyph(row.expression)
-        let rightGlyph = variableGlyph(row.rightSide)
-        let leftOptions = [leftGlyph, left.optical, left.native]
-        let rightOptions = [rightGlyph, right.optical, right.native]
-        for lhs in leftOptions {
-            for rhs in rightOptions {
-                if let input = join(lhs, rhs), PageMath(input) != nil {
-                    return MathReading(native: input, optical: nil)
-                }
-            }
-        }
-        return wholeReading
+        let context = MathReading(native: whole.native, optical: whole.optical.first,
+                                  alternatives: whole.optical + alternatives)
+        if PageMath(context.input)?.isEquation == true && !context.needsReview { return context }
+        return MathReading(native: native ?? whole.native, optical: optical ?? whole.optical.first,
+                           alternatives: [context.input] + whole.optical + alternatives)
     }
 
     private static func variableGlyph(_ marks: [Mark]) -> String? {
@@ -193,8 +187,8 @@ enum MathHandwriting {
 
     private static func bounds(_ mark: Mark) -> CGRect { MathInkRow.bounds(of: [mark]) }
 
-    private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: String?) {
-        guard !Task.isCancelled else { return (nil, nil) }
+    private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: [String]) {
+        guard !Task.isCancelled else { return (nil, []) }
         // OCR can omit a minus added after the rest of an expression was written.
         // Read the magnitude separately when a distinct leading dash is centered beside it.
         if marks.count >= 2,
@@ -208,7 +202,7 @@ enum MathHandwriting {
                abs(dash.midY - rest.midY) <= rest.height * 0.27 {
                 let read = await candidates(magnitude)
                 let variable = variableGlyph(magnitude)
-                return ((variable ?? read.native).map { "-" + $0 }, (variable ?? read.optical).map { "-" + $0 })
+                return ((variable ?? read.native).map { "-" + $0 }, (variable.map { [$0] } ?? read.optical).map { "-" + $0 })
             }
         }
         var native: String?
@@ -220,26 +214,31 @@ enum MathHandwriting {
                 native = await recognizer.recognizedText()
             }
         }
-        return (native, Task.isCancelled ? nil : readWithVision(marks))
+        return (native, Task.isCancelled ? [] : readWithVision(marks))
     }
 
-    private static func readWithVision(_ marks: [Mark]) -> String? {
-        guard let image = handwritingImage(marks) else { return nil }
+    private static func readWithVision(_ marks: [Mark]) -> [String] {
+        guard let image = handwritingImage(marks) else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
         do {
             try VNImageRequestHandler(cgImage: image).perform([request])
-            let observations = request.results ?? []
-            let sorted = observations.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
-            if let left = sorted.first,
-               sorted.allSatisfy({ abs(left.boundingBox.midY - $0.boundingBox.midY) < 0.34 }) {
-                let result = sorted.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-                if !result.isEmpty { return result }
-            }
-        } catch { return nil }
-        return nil
+        } catch { return [] }
+        let observations = (request.results ?? []).sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+        guard let first = observations.first,
+              observations.allSatisfy({ abs(first.boundingBox.midY - $0.boundingBox.midY) < 0.34 }) else { return [] }
+        var readings: [(text: String, score: Float)] = [("", 0)]
+        for observation in observations {
+            let candidates = observation.topCandidates(3)
+            let combinations = readings.flatMap { prefix in candidates.map { candidate in
+                (text: prefix.text.isEmpty ? candidate.string : prefix.text + " " + candidate.string,
+                 score: prefix.score + candidate.confidence)
+            } }
+            readings = Array(combinations.sorted { $0.score > $1.score }.prefix(4))
+        }
+        return readings.map(\.text)
     }
 
     private static func handwritingImage(_ marks: [Mark]) -> CGImage? {
