@@ -1,6 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct MathRefresh: Hashable {
+    let pageID: UUID
+    let linkID: UUID
+    let revision: UUID
+}
+
 struct Editor: View {
     @Binding var book: Book
     @Environment(\.dismiss) private var dismiss
@@ -89,6 +95,47 @@ struct Editor: View {
     }
     private var nib: Binding<CGFloat> { inkPreferences.width(for: tool) }
 
+    private var pendingMath: [MathRefresh] {
+        book.pages.flatMap { page in
+            (page.mathLinks ?? []).filter { $0.state == .pending }.map {
+                MathRefresh(pageID: page.id, linkID: $0.id, revision: $0.revision)
+            }
+        }
+    }
+
+    private func recoverOlderEquations() async {
+        for page in book.pages where page.mathLinks == nil && (page.ink ?? []).contains(where: { $0.generatedMath == true }) {
+            let links = await page.recoverLegacyMath()
+            guard !Task.isCancelled else { return }
+            guard !links.isEmpty, let index = book.pages.firstIndex(where: { $0.id == page.id }),
+                  book.pages[index].mathLinks == nil else { continue }
+            let current = book.pages[index].ink ?? []
+            guard current.count == page.ink?.count, zip(current, page.ink ?? []).allSatisfy({
+                $0.id == $1.id && $0.points == $1.points
+            }) else { continue }
+            book.pages[index].mathLinks = links
+        }
+    }
+
+    private func refreshPendingMath() async {
+        let jobs = pendingMath
+        guard !jobs.isEmpty else { return }
+        do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+        for job in jobs {
+            guard !Task.isCancelled, let index = sheetIndex(id: job.pageID),
+                  let link = sheet(at: index).mathLinks?.first(where: { $0.id == job.linkID && $0.revision == job.revision }),
+                  let row = link.row(in: sheet(at: index)) else { continue }
+            let reading = await MathHandwriting.read(row)
+            guard !Task.isCancelled, let current = book.pages.firstIndex(where: { $0.id == job.pageID }),
+                  book.pages[current].mathLinks?.contains(where: { $0.id == job.linkID && $0.revision == job.revision && $0.state == .pending }) == true
+            else { continue }
+            var page = book.pages[current]
+            page.refreshMath(id: job.linkID, revision: job.revision, reading: reading)
+            // Derived ink belongs to the source edit's undo step.
+            book.pages[current] = page
+        }
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 740
@@ -133,7 +180,10 @@ struct Editor: View {
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
         .sheet(item: $mathReview) { prompt in
-            MathReview(input: prompt.input) { insertMath($0, for: prompt) }
+            let link = book.pages.first { $0.id == prompt.pageID }?.link(for: prompt.row)
+            MathReview(input: prompt.input, updating: prompt.linkedRevision != nil, limit: link?.plotLimit ?? 10) {
+                insertMath($0, for: prompt)
+            }
         }
         .onChange(of: tool) { _, _ in
             finish(true)
@@ -142,6 +192,8 @@ struct Editor: View {
             cancelMath()
         }
         .onChange(of: automaticMath) { _, _ in cancelMath() }
+        .task(id: book.id) { await recoverOlderEquations() }
+        .task(id: pendingMath) { await refreshPendingMath() }
         .onDisappear { cancelMath() }
     }
 
@@ -441,6 +493,20 @@ struct Editor: View {
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
         .overlay(alignment: .topLeading) {
+            ForEach((leaf.mathLinks ?? []).filter { $0.state == .review && !$0.source.isEmpty }) { link in
+                Button {
+                    if let row = link.row(in: leaf) {
+                        mathReview = MathPrompt(pageID: leaf.id, row: row, input: link.expression, needsReview: true, linkedRevision: link.revision)
+                    }
+                } label: {
+                    Label("Review math", systemImage: "pencil")
+                        .font(.caption).padding(8).background(FolioStyle.mint, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Review edited equation")
+                .offset(x: max(0, min(width - 105, link.bounds.minX * scale)),
+                        y: max(0, min(leaf.size.height * scale - 34, link.bounds.maxY * scale + 5)))
+            }
             if let prompt = mathSuggestion, prompt.pageID == leaf.id,
                let math = PageMath(prompt.input) {
                 mathChip(prompt, math: math, size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
@@ -539,8 +605,8 @@ struct Editor: View {
         var leaf = sheet(at: index)
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
-        commit(leaf, at: index)
-        considerMath(on: leaf)
+        commitInk(leaf, at: index)
+        considerMath(on: sheet(at: index))
     }
 
     private func cancelMath() {
@@ -553,7 +619,8 @@ struct Editor: View {
     private func considerMath(on leaf: Leaf) {
         cancelMath()
         guard automaticMath, tool == .pen, let marks = leaf.ink,
-              let row = MathInkRow.recentEquation(marks) else { return }
+              let row = MathInkRow.recentEquation(marks),
+              !(leaf.mathLinks ?? []).contains(where: { !$0.source.isDisjoint(with: row.source.map(\.id)) }) else { return }
         readMath(row, pageID: leaf.id, reviewing: false)
     }
 
@@ -610,9 +677,9 @@ struct Editor: View {
                     .accessibilityHint("Read as \(prompt.input)")
                     .accessibilityIdentifier("insertHandwrittenMath")
                 }
-                if let graph = math.graph, !prompt.graphInserted {
+                if math.graph != nil, !prompt.graphInserted {
                     Button {
-                        if !insertMath(.plot(MathPlot(function: graph)), for: prompt) { mathReview = prompt }
+                        if !insertMath(.plot(input: prompt.input, limit: 10), for: prompt) { mathReview = prompt }
                     } label: {
                         Label("Plot", systemImage: "chart.xyaxis.line")
                     }
@@ -646,18 +713,41 @@ struct Editor: View {
         guard let index = sheetIndex(id: prompt.pageID) else { return false }
         var leaf = sheet(at: index)
         guard prompt.row.isPresent(in: leaf.ink ?? []) else { return false }
-        let marks: [Mark]?
+        let input: String
         switch action {
-        case .answer(let input):
-            guard let math = PageMath(input), let answer = math.answer else { return false }
-            let followsEquals = prompt.endsInEquals
-            let text = math.isEquation || followsEquals ? answer : "= " + answer
-            marks = leaf.mathAnswer(text, for: prompt.row, beside: !math.isEquation)
-        case .plot(let plot):
-            marks = leaf.mathGraph(plot, for: prompt.row)
+        case .answer(let value), .plot(let value, _), .update(let value, _): input = value
         }
-        guard let marks else { return false }
-        leaf.ink = (leaf.ink ?? []) + marks
+        guard let math = PageMath(input) else { return false }
+        var link = leaf.link(for: prompt.row) ?? LiveMathLink(row: prompt.row, expression: input)
+        if let revision = prompt.linkedRevision, revision != link.revision { return false }
+        let reading = MathReading(native: input, optical: nil)
+        switch action {
+        case .answer:
+            guard let answer = math.answer else { return false }
+            let text = math.isEquation || prompt.endsInEquals ? answer : "= " + answer
+            let old = link.answer
+            leaf.ink?.removeAll { old?.ids.contains($0.id) == true }
+            guard let marks = leaf.mathAnswer(text, for: prompt.row, beside: !math.isEquation, previousBounds: old?.bounds) else { return false }
+            leaf.ink = (leaf.ink ?? []) + marks
+            link.answer = .init(marks)
+        case .plot(_, let limit):
+            guard let graph = math.graph else { return false }
+            let old = link.graph
+            leaf.ink?.removeAll { old?.ids.contains($0.id) == true }
+            guard let marks = leaf.mathGraph(MathPlot(function: graph, limit: limit), for: prompt.row, previousBounds: old?.bounds) else { return false }
+            leaf.ink = (leaf.ink ?? []) + marks
+            link.plotLimit = limit
+            link.graph = .init(marks)
+        case .update(_, let limit): link.plotLimit = limit
+        }
+        let refresh = link.expression != input || link.state != .current
+        link.revision = UUID()
+        link.expression = input
+        link.state = .current
+        leaf.saveLink(link)
+        if refresh {
+            leaf.refreshMath(id: link.id, revision: link.revision, reading: reading)
+        }
         commit(leaf, at: index)
         clearSelection()
         if var remaining = mathSuggestion, remaining.id == prompt.id,
@@ -665,6 +755,7 @@ struct Editor: View {
             switch action {
             case .answer: remaining.answerInserted = true
             case .plot: remaining.graphInserted = true
+            case .update: break
             }
             if (math.answer != nil && !remaining.answerInserted) || (math.graph != nil && !remaining.graphInserted) {
                 mathSuggestion = remaining
@@ -709,7 +800,7 @@ struct Editor: View {
                     next.ink?.removeAll { selectedInk.contains($0.id) }
                     clearSelection()
                     cancelMath()
-                    commit(next, at: index)
+                    commitInk(next, at: index)
                 }
                 .accessibilityLabel("Delete selected ink")
             }
@@ -725,7 +816,7 @@ struct Editor: View {
         cancelMath()
         var next = sheet(at: index)
         next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
-        commit(next, at: index)
+        commitInk(next, at: index)
     }
 
     private func finish(_ accepted: Bool) {
@@ -744,8 +835,14 @@ struct Editor: View {
         } else {
             return
         }
+        commitInk(next, at: index)
+        if draft != nil { considerMath(on: sheet(at: index)) } else { cancelMath() }
+    }
+
+    private func commitInk(_ edited: Leaf, at index: Int) {
+        var next = edited
+        next.trackMathEdit(from: sheet(at: index))
         commit(next, at: index)
-        if draft != nil { considerMath(on: next) } else { cancelMath() }
     }
 
     private func commit(_ next: Leaf, at index: Int? = nil) {
@@ -821,12 +918,18 @@ private struct DrawingSurface: ViewModifier {
     let number: Int?
 
     func body(content: Content) -> some View {
+        let paper = page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page"
+        let results = (page.mathLinks ?? []).filter { $0.state == .current }.flatMap { link -> [String] in
+            guard let math = PageMath(link.expression) else { return [] }
+            return [link.answer?.ids.isEmpty == false ? math.answer.map { "Answer " + $0 } : nil,
+                    link.graph?.ids.isEmpty == false ? math.graph.map { "Graph " + $0.title } : nil].compactMap { $0 }
+        }
         content
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
             .accessibilityIdentifier(number.map { "pageCanvas-\($0)" } ?? "pageCanvas")
-            .accessibilityValue(page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page")
+            .accessibilityValue(([paper] + results).joined(separator: ". "))
     }
 }
 

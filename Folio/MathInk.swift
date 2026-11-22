@@ -191,8 +191,26 @@ enum MathHandwriting {
         }
     }
 
+    private static func bounds(_ mark: Mark) -> CGRect { MathInkRow.bounds(of: [mark]) }
+
     private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: String?) {
         guard !Task.isCancelled else { return (nil, nil) }
+        // OCR can omit a minus added after the rest of an expression was written.
+        // Read the magnitude separately when a distinct leading dash is centered beside it.
+        if marks.count >= 2,
+           let first = marks.min(by: { bounds($0).minX < bounds($1).minX }) {
+            let dash = bounds(first)
+            let magnitude = marks.filter { $0.id != first.id }
+            let rest = MathInkRow.bounds(of: magnitude)
+            if dash.width >= 4, dash.height <= max(1.5, dash.width * 0.17),
+               rest.height >= 7, dash.width <= rest.height * 1.4,
+               rest.minX > dash.maxX + 0.5, rest.minX - dash.maxX <= rest.height,
+               abs(dash.midY - rest.midY) <= rest.height * 0.27 {
+                let read = await candidates(magnitude)
+                let variable = variableGlyph(magnitude)
+                return ((variable ?? read.native).map { "-" + $0 }, (variable ?? read.optical).map { "-" + $0 })
+            }
+        }
         var native: String?
         if #available(iOS 27.0, macOS 27.0, *) {
             let glyphs = marks.flatMap { $0.pencilDrawing?.strokes ?? [] }

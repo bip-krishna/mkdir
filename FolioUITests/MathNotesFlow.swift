@@ -30,6 +30,13 @@ final class MathNotesFlow: XCTestCase {
         capture("Handwritten answer", app: app)
 
         reopen(app)
+        XCTAssertTrue(waitForMath("Answer 14", on: paper))
+        app.buttons["Erase"].tap()
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.306, dy: 0.332)).tap()
+        app.buttons["Pen"].tap()
+        line(on: paper, 0.292, 0.332, 0.319, 0.332)
+        XCTAssertTrue(waitForMath("Answer 0", on: paper), "Rewriting + as − should replace the accepted answer.")
+        capture("Updated handwritten answer", app: app)
         lasso(on: app, x: 0.452, y: 0.334)
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
     }
@@ -62,6 +69,10 @@ final class MathNotesFlow: XCTestCase {
         capture("Graph on the notebook page", app: app)
 
         reopen(app)
+        XCTAssertTrue(waitForMath("Graph y = x", on: paper))
+        line(on: paper, 0.332, 0.331, 0.349, 0.331)
+        XCTAssertTrue(waitForMath("Graph y = -x", on: paper), "A new minus sign should reverse the accepted graph.")
+        capture("Updated graph", app: app)
         // The center of both axes is 102 page points from the graph origin.
         lasso(on: app, x: 0.424, y: 0.515)
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
@@ -97,6 +108,11 @@ final class MathNotesFlow: XCTestCase {
         let surface = app.descendants(matching: .any)["lassoCanvas"].firstMatch
         XCTAssertTrue(surface.waitForExistence(timeout: 5))
         surface.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    }
+
+    private func waitForMath(_ value: String, on paper: XCUIElement) -> Bool {
+        let expected = NSPredicate(format: "value CONTAINS %@", value)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: paper)], timeout: 12) == .completed
     }
 
     private func capture(_ name: String, app: XCUIApplication) {

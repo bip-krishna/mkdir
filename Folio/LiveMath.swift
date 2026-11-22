@@ -102,7 +102,7 @@ extension Leaf {
                 }
                 if let ids = link.answer?.ids { obsolete.formUnion(ids); link.answer?.ids = [] }
                 if let ids = link.graph?.ids { obsolete.formUnion(ids); link.graph?.ids = [] }
-                link.state = link.source.isEmpty ? .review : .pending
+                link.state = link.row(in: self) == nil ? .review : .pending
                 link.revision = UUID()
             }
             links[i] = link
@@ -144,5 +144,72 @@ extension Leaf {
             }
         }
         saveLink(link)
+    }
+}
+
+extension Leaf {
+    /// Beta 3 stored generated paths but no source IDs. Recover a link only
+    /// when replaying an insertion reproduces the saved ink at the same location.
+    @concurrent func recoverLegacyMath(read: @Sendable (MathInkRow) async -> MathReading = MathHandwriting.read) async -> [LiveMathLink] {
+        guard mathLinks == nil, let marks = ink, marks.contains(where: { $0.generatedMath == true }) else { return [] }
+        var replay = self
+        replay.ink = []
+        var index = 0
+        var lastRow: MathInkRow?
+        var recognized: String?
+        while index < marks.count && !Task.isCancelled {
+            let mark = marks[index]
+            if mark.generatedMath != true {
+                replay.ink?.append(mark)
+                lastRow = nil
+                recognized = nil
+                index += 1
+                continue
+            }
+            if lastRow == nil, let row = MathInkRow.recentEquation(replay.ink ?? []) {
+                lastRow = row
+                let reading = await read(row)
+                recognized = reading.needsReview ? nil : reading.input
+            }
+            if let row = lastRow, let input = recognized, let math = PageMath(input) {
+                func match(_ candidate: [Mark]?) -> [Mark]? {
+                    guard let candidate, !candidate.isEmpty, candidate.count <= marks.count - index else { return nil }
+                    let actual = marks[index..<(index + candidate.count)]
+                    guard zip(actual, candidate).allSatisfy({ a, b in
+                        a.generatedMath == true && a.pigment == b.pigment && a.points == b.points && a.width == b.width
+                    }) else { return nil }
+                    return Array(actual)
+                }
+                var link = replay.link(for: row) ?? LiveMathLink(row: row, expression: input)
+                var matched: [Mark]?
+                if link.answer == nil, let answer = math.answer {
+                    let followsEquals = row.hasEquals && row.rightSide.isEmpty
+                    let text = math.isEquation || followsEquals ? answer : "= " + answer
+                    matched = match(replay.mathAnswer(text, for: row, beside: !math.isEquation))
+                    if let matched { link.answer = .init(matched) }
+                }
+                if matched == nil, link.graph == nil, let function = math.graph {
+                    for limit in [10.0, 5.0, 20.0] {
+                        if let plot = match(replay.mathGraph(MathPlot(function: function, limit: limit), for: row)) {
+                            matched = plot
+                            link.graph = .init(plot)
+                            link.plotLimit = limit
+                            break
+                        }
+                    }
+                }
+                if let matched {
+                    replay.saveLink(link)
+                    replay.ink?.append(contentsOf: matched)
+                    index += matched.count
+                    continue
+                }
+            }
+            repeat {
+                replay.ink?.append(marks[index])
+                index += 1
+            } while index < marks.count && marks[index].generatedMath == true
+        }
+        return replay.mathLinks ?? []
     }
 }

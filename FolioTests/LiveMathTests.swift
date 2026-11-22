@@ -50,4 +50,44 @@ struct LiveMathTests {
         page.trackMathEdit(from: untouched)
         #expect(page.mathLinks?.first?.revision == fresh.revision)
     }
+
+    @Test func legacyInkMustMatchTheOriginalRendering() async throws {
+        let source = [line(50, 70, 10, 20), line(67, 81, 8, 0), line(84, 70, 4, 20),
+                      line(96, 78, 12, 0), line(96, 84, 12, 0)]
+        let row = try #require(MathInkRow.recentEquation(source))
+        var page = Leaf(ink: source)
+        let answer = try #require(page.mathAnswer("8", for: row, beside: true))
+        page.ink?.append(contentsOf: answer)
+        let links = await page.recoverLegacyMath { _ in .init(native: "7+1", optical: nil) }
+        #expect(links.first?.answer?.ids == Set(answer.map(\.id)))
+        page.ink = source + answer.map { $0.translated(by: CGSize(width: 5, height: 0)) }
+        let moved = await page.recoverLegacyMath { _ in .init(native: "7+1", optical: nil) }
+        #expect(moved.isEmpty)
+    }
+
+    @Test func clearingTheSourceAllowsRewritingButErasingAnOutputDetachesIt() throws {
+        let source = [line(22, 45, 30, 10)]
+        let row = try #require(MathInkRow.selection(source))
+        var page = Leaf(ink: source)
+        let answer = try #require(page.mathAnswer("8", for: row, beside: true))
+        var link = LiveMathLink(row: row, expression: "7+1")
+        link.answer = .init(answer)
+        page.ink?.append(contentsOf: answer)
+        page.saveLink(link)
+        let original = page
+        page.ink?.removeAll { $0.id == source[0].id }
+        page.trackMathEdit(from: original)
+        #expect(page.ink?.isEmpty == true)
+        let empty = page
+        let replacement = line(24, 44, 10, 12)
+        page.ink?.append(replacement)
+        page.trackMathEdit(from: empty)
+        #expect(page.mathLinks?.first?.source == [replacement.id])
+        #expect(page.mathLinks?.first?.state == .pending)
+
+        var erased = original
+        erased.ink?.removeLast()
+        erased.trackMathEdit(from: original)
+        #expect(erased.mathLinks?.isEmpty == true)
+    }
 }

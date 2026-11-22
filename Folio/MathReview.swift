@@ -9,6 +9,7 @@ struct MathPrompt: Identifiable {
     let needsReview: Bool
     var answerInserted = false
     var graphInserted = false
+    var linkedRevision: UUID? = nil
 
     var endsInEquals: Bool {
         (row.hasEquals && row.rightSide.isEmpty) ||
@@ -24,18 +25,22 @@ struct MathPrompt: Identifiable {
 
 enum MathInsertion {
     case answer(input: String)
-    case plot(MathPlot)
+    case plot(input: String, limit: Double)
+    case update(input: String, limit: Double)
 }
 
 struct MathReview: View {
+    let updating: Bool
     let insert: (MathInsertion) -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var expression: String
-    @State private var limit = 10.0
+    @State private var limit: Double
     @State private var noRoom = false
 
-    init(input: String, insert: @escaping (MathInsertion) -> Bool) {
+    init(input: String, updating: Bool = false, limit: Double = 10, insert: @escaping (MathInsertion) -> Bool) {
         _expression = State(initialValue: input)
+        _limit = State(initialValue: limit)
+        self.updating = updating
         self.insert = insert
     }
 
@@ -58,17 +63,23 @@ struct MathReview: View {
                         Text(math?.isEquation == true ? answer : "= " + answer)
                             .font(.system(.title2, design: .monospaced).weight(.semibold))
                             .accessibilityIdentifier("mathAnswer")
-                        Button("Write answer on page", systemImage: "pencil.line") {
-                            finish(.answer(input: expression))
+                        if !updating {
+                            Button("Write answer on page", systemImage: "pencil.line") {
+                                finish(.answer(input: expression))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("insertMathResult")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("insertMathResult")
                     }
                     if let message = math?.message {
                         Text(message).font(.subheadline).foregroundStyle(FolioStyle.muted)
                     }
                     if let function = math?.graph {
                         plotControls(MathPlot(function: function, limit: limit))
+                    }
+                    if updating, math != nil {
+                        Button("Update linked math") { finish(.update(input: expression, limit: limit)) }
+                            .buttonStyle(.borderedProminent)
                     }
                     if math == nil {
                         Text("Try \(Text("12 × 8").monospaced()), \(Text("2x + 3 = 11").monospaced()), or \(Text("y = x²").monospaced()).")
@@ -126,10 +137,14 @@ struct MathReview: View {
                 .frame(height: 185)
                 .accessibilityLabel("Graph of \(plot.function.title)")
             }
-            Button("Plot on page", systemImage: "chart.xyaxis.line") { finish(.plot(plot)) }
+            if !updating {
+                Button("Plot on page", systemImage: "chart.xyaxis.line") {
+                    finish(.plot(input: expression, limit: plot.limit))
+                }
                 .buttonStyle(.bordered)
                 .disabled(plot.segments.isEmpty)
                 .accessibilityIdentifier("insertMathPlot")
+            }
         }
         .onChange(of: limit) { _, _ in noRoom = false }
     }
