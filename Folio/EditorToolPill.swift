@@ -9,6 +9,7 @@ struct EditorToolPill: View {
     @Binding var stock: Stock
     @Binding var scrolling: PageScrolling
     let isPDF: Bool
+    let supportsEndlessPaper: Bool
     let pencilSetting: Binding<Bool>?
     @Binding var pencilPalette: PencilPaletteRequest?
 
@@ -156,7 +157,9 @@ struct EditorToolPill: View {
                 }
                 #endif
                 Picker("Scrolling", selection: $scrolling) {
-                    ForEach(PageScrolling.allCases) { mode in Text(mode.label).tag(mode) }
+                    ForEach(PageScrolling.allCases.filter { supportsEndlessPaper || $0 != .endless }) { mode in
+                        Text(mode.label).tag(mode)
+                    }
                 }
                 Picker("Page zoom", selection: $zoom) {
                     Text("Fit width").tag(CGFloat(1))

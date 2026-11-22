@@ -24,13 +24,14 @@ struct Leaf: Identifiable, Codable {
 }
 
 enum PageScrolling: String, CaseIterable, Codable, Identifiable {
-    case paged, continuous
+    case paged, continuous, endless
 
     var id: Self { self }
     var label: String {
         switch self {
         case .paged: "Page by page"
         case .continuous: "Continuous"
+        case .endless: "Endless paper"
         }
     }
 }
@@ -116,6 +117,20 @@ final class Library {
         pending[book.id] = Task {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             flush(book.id)
+        }
+    }
+
+    @discardableResult
+    func setScrolling(_ mode: PageScrolling, in id: UUID) -> Bool {
+        guard var book = books.first(where: { $0.id == id }) else { return false }
+        book.scrolling = mode
+        // A viewing preference does not change the original PDF.
+        do {
+            try store(book)
+            return true
+        } catch {
+            problem = error.localizedDescription
+            return false
         }
     }
 

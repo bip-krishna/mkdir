@@ -60,6 +60,55 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertEqual(paper.label, "Drawing surface, 1 stroke")
     }
 
+    func testEndlessPaperExtendsAndOnlySavesEditedSpace() throws {
+        let app = try notebook()
+        func choose(_ mode: String) {
+            app.buttons["Page settings"].tap()
+            let option = app.descendants(matching: .any)[mode].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+
+        choose("Endless paper")
+        XCTAssertTrue(app.staticTexts["Endless paper"].waitForExistence(timeout: 5))
+        let first = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        let second = app.descendants(matching: .any)["pageCanvas-2"].firstMatch
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.20))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.86))
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        app.buttons["Hand"].tap()
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0)
+        app.buttons["Pen"].tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertEqual(second.frame.minY, first.frame.maxY, accuracy: 2)
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.70))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.74))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertEqual(first.label, "Drawing surface, 0 strokes")
+        XCTAssertEqual(second.label, "Drawing surface, 1 stroke")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Endless paper"
+        capture.lifetime = .keepAlways
+        add(capture)
+
+        // Scroll farther into unused paper, then reopen the notebook.
+        app.buttons["Hand"].tap()
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0)
+        app.buttons["Pen"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["pageCanvas-3"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Notebooks"].tap()
+        let book = app.descendants(matching: .any)["book-pencil studies"].firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 5))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["Endless paper"].waitForExistence(timeout: 5))
+        choose("Page by page")
+        XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 5))
+        app.buttons["Next page"].tap()
+        let saved = app.descendants(matching: .any)["pageCanvas"].firstMatch
+        XCTAssertEqual(saved.label, "Drawing surface, 1 stroke")
+    }
+
     func testFingerScrollsThroughPageBoundaryWithPenSelected() throws {
         let app = try notebook()
         app.buttons["Page settings"].tap()

@@ -24,6 +24,11 @@ final class SyncQueueTests: XCTestCase {
         let second = try await library.openLinked(file)
         XCTAssertEqual(second, id)
         XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertTrue(library.setScrolling(.continuous, in: id))
+        XCTAssertEqual(library.books.first?.link?.hasChanges, false)
+        let reopened = Library(directory: root.appending(path: "shelf"))
+        XCTAssertEqual(reopened.books.first?.scrolling, .continuous)
+        XCTAssertEqual(try Data(contentsOf: file), original)
         var book = try XCTUnwrap(library.books.first)
         book.pages[0].text = "First"
         library.update(book)

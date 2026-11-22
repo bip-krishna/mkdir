@@ -11,6 +11,7 @@ struct Editor: View {
     @State private var exporting = false
     @State private var pageIndex = 0
     @State private var pageJump: UUID?
+    @State private var unfilledPaper: [Leaf] = []
     @Namespace private var paperViewport
     @State private var tool = Tool.pen
     @State private var pencilPalette: PencilPaletteRequest?
@@ -51,12 +52,29 @@ struct Editor: View {
     @State private var typedInSession = false
     @State private var textIsFull = false
 
-    private var page: Leaf { book.pages[pageIndex] }
+    private var sheetCount: Int { book.pages.count + (scrollMode == .endless ? unfilledPaper.count : 0) }
+    private var page: Leaf { sheet(at: pageIndex) }
+    private var supportsEndlessPaper: Bool { !book.pages.contains { $0.pdfPage != nil } }
 
-    private var scrollMode: PageScrolling { book.scrolling ?? (pencilWriting ? .continuous : .paged) }
+    private var scrollMode: PageScrolling {
+        book.scrolling ?? (pencilWriting ? .continuous : .paged)
+    }
 
     private var scrolling: Binding<PageScrolling> {
-        Binding(get: { scrollMode }, set: { book.scrolling = $0 })
+        Binding(get: { scrollMode }, set: { mode in
+            guard mode != scrollMode, library.setScrolling(mode, in: book.id) else { return }
+            if mode != .endless { pageIndex = min(pageIndex, book.pages.count - 1) }
+        })
+    }
+
+    private func sheet(at index: Int) -> Leaf {
+        index < book.pages.count ? book.pages[index] : unfilledPaper[index - book.pages.count]
+    }
+
+    private func sheetIndex(id: UUID?) -> Int? {
+        guard let id else { return nil }
+        return book.pages.firstIndex(where: { $0.id == id })
+            ?? unfilledPaper.firstIndex(where: { $0.id == id }).map { book.pages.count + $0 }
     }
 
     private var pigment: Binding<Pigment> { pigment(on: page) }
@@ -166,11 +184,12 @@ struct Editor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Pages").font(FolioStyle.display(22))
+                    Text(scrollMode == .endless ? "Sections" : "Pages").font(FolioStyle.display(22))
                     Spacer()
                     Image(systemName: "rectangle.stack").font(.callout)
                 }.padding(.horizontal, 4)
-                ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, leaf in
+                ForEach(0..<book.pages.count, id: \.self) { index in
+                    let leaf = book.pages[index]
                     let selected = pageIndex == index
                     Button { select(index) } label: {
                         VStack(spacing: 8) {
@@ -200,8 +219,10 @@ struct Editor: View {
             #else
             let placement = "Tap the page to type or edit text."
             #endif
-            Text(textIsFull ? "This text fills the available space. Add a page to continue." :
-                 (activeText == nil ? placement : "Editing text on page"))
+            let full = scrollMode == .endless
+                ? "This text block is full. Scroll down to continue typing."
+                : "This text fills the available space. Add a page to continue."
+            Text(textIsFull ? full : (activeText == nil ? placement : "Editing text on page"))
             Spacer(minLength: 0)
             if activeText != nil {
                 Button { endText() } label: {
@@ -218,40 +239,57 @@ struct Editor: View {
 
     private func pageControls(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { select(pageIndex - 1) } label: {
-                    Image(systemName: "chevron.left").frame(width: 31, height: 34)
-                }.disabled(pageIndex == 0).accessibilityLabel("Previous page").help("Previous page")
-                Text("Page \(pageIndex + 1) of \(book.pages.count)")
-                    .font(.system(.caption, design: .rounded).weight(.semibold)).monospacedDigit()
-                    .lineLimit(1)
-                Button { select(pageIndex + 1) } label: {
-                    Image(systemName: "chevron.right").frame(width: 31, height: 34)
-                }.disabled(pageIndex + 1 >= book.pages.count).accessibilityLabel("Next page").help("Next page")
+            if scrollMode == .endless {
+                Text("Endless paper")
+                    .font(.system(.caption, design: .rounded).weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(FolioStyle.sheet, in: Capsule())
+                    .overlay { Capsule().strokeBorder(FolioStyle.line) }
+            } else {
+                pageStepper
             }
-            .background(FolioStyle.sheet, in: Capsule())
-            .overlay { Capsule().strokeBorder(FolioStyle.line) }
             Spacer(minLength: 4)
             Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 35, height: 40) }
                 .disabled(undoStack.isEmpty).keyboardShortcut("z").accessibilityLabel("Undo").help("Undo")
             Button { redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 35, height: 40) }
                 .disabled(redoStack.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift]).accessibilityLabel("Redo").help("Redo")
             Spacer(minLength: 4)
-            Button { appendPage() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                    if !compact { Text("Add page") }
-                }.padding(.horizontal, 12).frame(minWidth: 42, minHeight: 34)
+            if scrollMode != .endless {
+                Button { appendPage() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                        if !compact { Text("Add page") }
+                    }.padding(.horizontal, 12).frame(minWidth: 42, minHeight: 34)
+                }
+                .accessibilityLabel("Add page")
+                .buttonStyle(EditorPaperButton(color: FolioStyle.mint))
+                .keyboardShortcut("n", modifiers: [.command, .option])
+            } else {
+                Spacer(minLength: 42)
             }
-            .accessibilityLabel("Add page")
-            .buttonStyle(EditorPaperButton(color: FolioStyle.mint))
-            .keyboardShortcut("n", modifiers: [.command, .option])
         }
         .font(.system(.subheadline, design: .rounded).weight(.semibold))
         .buttonStyle(.plain)
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(FolioStyle.cream)
         .overlay(alignment: .top) { Rectangle().fill(FolioStyle.line).frame(height: 1) }
+    }
+
+    private var pageStepper: some View {
+        HStack(spacing: 0) {
+            Button { select(pageIndex - 1) } label: {
+                Image(systemName: "chevron.left").frame(width: 31, height: 34)
+            }.disabled(pageIndex == 0).accessibilityLabel("Previous page").help("Previous page")
+            Text("Page \(pageIndex + 1) of \(sheetCount)")
+                .font(.system(.caption, design: .rounded).weight(.semibold)).monospacedDigit()
+                .lineLimit(1)
+            Button { select(pageIndex + 1) } label: {
+                Image(systemName: "chevron.right").frame(width: 31, height: 34)
+            }.disabled(pageIndex + 1 >= sheetCount).accessibilityLabel("Next page").help("Next page")
+        }
+        .background(FolioStyle.sheet, in: Capsule())
+        .overlay { Capsule().strokeBorder(FolioStyle.line) }
     }
 
     private var paperStock: Binding<Stock> {
@@ -271,8 +309,9 @@ struct Editor: View {
                         if scrollMode == .paged {
                             sheet(page, index: pageIndex, width: width)
                         } else {
-                            LazyVStack(spacing: 14) {
-                                ForEach(Array(book.pages.enumerated()), id: \.element.id) { index, leaf in
+                            LazyVStack(spacing: scrollMode == .endless ? 0 : 14) {
+                                ForEach(0..<sheetCount, id: \.self) { index in
+                                    let leaf = sheet(at: index)
                                     sheet(leaf, index: index, width: width)
                                         .background {
                                             GeometryReader { geometry in
@@ -302,7 +341,11 @@ struct Editor: View {
                         max(0, frame.minY - focus, focus - frame.maxY)
                     }
                     let nearest = frames.min { distance($0.value) < distance($1.value) }
-                    if let index = nearest?.key, book.pages.indices.contains(index) { pageIndex = index }
+                    if let index = nearest?.key, index < sheetCount { pageIndex = index }
+                    if scrollMode == .endless, let last = frames[sheetCount - 1],
+                       last.maxY <= area.size.height * 1.35 {
+                        unfilledPaper.append(Leaf(stock: sheet(at: sheetCount - 1).stock))
+                    }
                 }
                 .onChange(of: pageJump) { _, target in
                     guard let target else { return }
@@ -320,7 +363,7 @@ struct Editor: View {
                     VStack(spacing: 0) {
                         EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
                                        zoom: $zoom, stock: paperStock, scrolling: scrolling, isPDF: page.pdfPage != nil,
-                                       pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
+                                       supportsEndlessPaper: supportsEndlessPaper, pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
                         if tool == .text { textInstructions }
                         if tool == .lasso { selectionControls }
                     }
@@ -332,11 +375,13 @@ struct Editor: View {
 
     private func sheet(_ leaf: Leaf, index: Int, width: CGFloat) -> some View {
         let scale = width / leaf.size.width
+        let endless = scrollMode == .endless
+        let precedingPaperHeight = endless ? CGFloat(index) * leaf.size.height : nil
         return ZStack {
             let visible = visiblePage(leaf)
             let background = leaf.pdfPage.flatMap { source?.page(at: $0) }
             #if os(iOS)
-            WritingPage(page: visible, source: background)
+            WritingPage(page: visible, source: background, precedingPaperHeight: precedingPaperHeight)
             NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
                             pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
                             nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
@@ -346,7 +391,7 @@ struct Editor: View {
                 .allowsHitTesting(tool.isInkTool)
                 .accessibilityHidden(!tool.isInkTool)
             #else
-            PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background)
+            PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background, precedingPaperHeight: precedingPaperHeight)
             #endif
             if tool == .text {
                 ZStack(alignment: .topLeading) {
@@ -377,9 +422,15 @@ struct Editor: View {
         }
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
-        .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
         .background {
-            Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
+            if !endless {
+                Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
+            }
+        }
+        .overlay {
+            if !endless {
+                Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false)
+            }
         }
     }
 
@@ -403,10 +454,10 @@ struct Editor: View {
             return fits
         }, changed: { value in
             guard textPage == leaf.id, activeText?.id == block.id,
-                  let index = book.pages.firstIndex(where: { $0.id == leaf.id }) else { return }
+                  let index = sheetIndex(id: leaf.id) else { return }
             var changed = block
             changed.text = value
-            var next = book.pages[index]
+            var next = sheet(at: index)
             next.setText(changed)
             if typedInSession { book.pages[index] = next }
             else { commit(next, at: index); typedInSession = true }
@@ -460,8 +511,8 @@ struct Editor: View {
     }
 
     private func addNativeMark(to pageID: UUID, mark: Mark) {
-        guard let index = book.pages.firstIndex(where: { $0.id == pageID }) else { return }
-        var leaf = book.pages[index]
+        guard let index = sheetIndex(id: pageID) else { return }
+        var leaf = sheet(at: index)
         if leaf.ink == nil { leaf.ink = [] }
         leaf.ink?.append(mark)
         commit(leaf, at: index)
@@ -488,8 +539,8 @@ struct Editor: View {
                 Spacer()
                 Button("Deselect") { clearSelection() }
                 Button("Delete", role: .destructive) {
-                    guard let index = book.pages.firstIndex(where: { $0.id == selectionPage }) else { return }
-                    var next = book.pages[index]
+                    guard let index = sheetIndex(id: selectionPage) else { return }
+                    var next = sheet(at: index)
                     next.ink?.removeAll { selectedInk.contains($0.id) }
                     clearSelection()
                     commit(next, at: index)
@@ -504,8 +555,8 @@ struct Editor: View {
 
     private func moveSelection(_ offset: CGSize) {
         guard offset != .zero, !selectedInk.isEmpty,
-              let index = book.pages.firstIndex(where: { $0.id == selectionPage }) else { return }
-        var next = book.pages[index]
+              let index = sheetIndex(id: selectionPage) else { return }
+        var next = sheet(at: index)
         next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
         commit(next, at: index)
     }
@@ -516,8 +567,8 @@ struct Editor: View {
             draft = nil
             erasures = []
         }
-        guard accepted, let index = book.pages.firstIndex(where: { $0.id == gesturePage }) else { return }
-        var next = book.pages[index]
+        guard accepted, let index = sheetIndex(id: gesturePage) else { return }
+        var next = sheet(at: index)
         if !erasures.isEmpty {
             next.ink?.removeAll { erasures.contains($0.id) }
         } else if let draft, !draft.points.isEmpty {
@@ -532,9 +583,20 @@ struct Editor: View {
     private func commit(_ next: Leaf, at index: Int? = nil) {
         let index = index ?? pageIndex
         if undoStack.count >= 60 { undoStack.removeFirst() }
-        undoStack.append(book.pages[index])
+        undoStack.append(sheet(at: index))
         redoStack = []
-        book.pages[index] = next
+        if index < book.pages.count {
+            book.pages[index] = next
+        } else {
+            // Keep extra paper transient until it is edited. Retain any intervening
+            // space, with stable sheet IDs, when that ink or text becomes part of the book.
+            let count = index - book.pages.count + 1
+            var updated = book
+            updated.pages.append(contentsOf: unfilledPaper.prefix(count - 1))
+            updated.pages.append(next)
+            book = updated
+            unfilledPaper.removeFirst(count)
+        }
     }
 
     private func undo() {
@@ -562,12 +624,12 @@ struct Editor: View {
     }
 
     private func select(_ index: Int) {
-        guard book.pages.indices.contains(index) else { return }
+        guard (0..<sheetCount).contains(index) else { return }
         finish(false)
         endText()
         clearSelection()
         pageIndex = index
-        pageJump = book.pages[index].id
+        pageJump = sheet(at: index).id
     }
     private func appendPage() {
         book.pages.append(Leaf(stock: page.stock))
