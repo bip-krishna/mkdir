@@ -15,6 +15,30 @@ The text tool places the cursor beside the sketch to type “leaf tip.” [Typin
 
 The *Ink studies* notebook shows the same sample path in cobalt Monoline, white Pen, and rose Fountain on Midnight dots. Each curve uses the same changes in pressure so you can compare the tips. [Compare the three pen tips on iPad](docs/screenshots/ipad-handwriting.png) · [See the brush controls](docs/screenshots/ipad-brush-options.png)
 
+## Downloads and releases
+
+Versioned builds are available on GitHub. The universal Mac DMG targets macOS 14 or later. The simulator ZIP runs on Apple silicon in an iPad or iPhone Simulator. The unsigned device IPA requires developer signing before it can run on physical hardware. For a personal iPad, the simplest route is to download the release source and run Folio from Xcode with your development team selected. [Folio releases](https://github.com/bip-krishna/mkdir/releases) · [Apple’s device distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-to-registered-devices)
+
+The Mac package is a development preview with an ad-hoc signature. Gatekeeper may block it after download. Developer ID signing and notarization are required for normal distribution outside the Mac App Store. [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+To run the simulator package, unzip it, boot an iPad or iPhone in Xcode Simulator, and run these commands from the directory containing `Folio.app`.
+
+```sh
+xcrun simctl install booted Folio.app
+xcrun simctl launch booted studio.folio.notes
+```
+
+### Publishing a version
+
+Push a new tag such as `v1.0.1` or `v1.0.1-beta.1`. The **Folio release** workflow runs Xcode unit tests, builds the three assets, and publishes them with checksums. Tags with a suffix are marked as prereleases. The repository variable `FOLIO_DRIVE_CLIENT_ID` supplies the public Google OAuth client identifier for those builds. Google’s configured audience controls who can sign in.
+
+```sh
+git tag -a v1.0.1-beta.1 -m "Folio v1.0.1 beta 1"
+git push origin v1.0.1-beta.1
+```
+
+To build the same assets locally with Xcode, run `bash tools/package-release.sh v1.0.1-beta.1 build/release` from a clean checkout. Set `FOLIO_RELEASE_DRIVE_CLIENT_ID` when building with a configured OAuth client.
+
 ## Run
 
 Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** or an iPhone or iPad simulator, and press **⌘R**. Use **⌘U** to run the tests. For a personal iPhone or iPad, choose your development team in the Folio target’s **Signing & Capabilities** settings before running. Development used Xcode 27.2. Deployment targets are iOS/iPadOS 17 and macOS 14.

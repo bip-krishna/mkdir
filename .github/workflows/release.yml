@@ -1,0 +1,50 @@
+name: Folio release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: folio-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Folio unit tests
+        run: |
+          xcodebuild -version
+          xcodebuild -project Folio.xcodeproj -scheme Folio \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/folio-tests" \
+            -parallel-testing-enabled NO -only-testing:FolioTests test
+
+      - name: Build and verify the release packages
+        env:
+          FOLIO_RELEASE_DRIVE_CLIENT_ID: ${{ vars.FOLIO_DRIVE_CLIENT_ID }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash tools/package-release.sh "$RELEASE_TAG" build/release
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG is already published."
+            exit 0
+          fi
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" build/release/* --verify-tag --title "Folio $RELEASE_TAG" \
+            --notes-file docs/release-assets.md --generate-notes "${flags[@]}"
