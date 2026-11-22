@@ -45,7 +45,29 @@ The pen and highlighter keep independent colors and widths. Tap a swatch or widt
 - **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected to open a circular toolkit around the hovering tip. Tap a tool, the color swatch, or the stroke-width icon. Squeeze again, tap outside the ring, or tap its center to dismiss it. Without a hover location the toolkit opens in the center of the editor. The **Pencil toolkit** button beside Page settings opens the same ring. [See the circular toolkit on iPad](docs/screenshots/ipad-pencil-toolkit.png)
 - Change either gesture in **Settings → Apple Pencil**. Folio also supports the previous-tool, color-palette, and ink-attributes actions where iPadOS offers them. [Apple Pencil settings](https://support.apple.com/guide/ipad/ipadc55b6c7a/ipados)
 
-## Automatically save edits to Google Drive
+## Direct Google Drive access
+
+Open **Cloud Files → Connect Google Drive**, sign in in the system browser, and select one or more PDFs in Google’s picker. Back in Folio, tap a PDF to open it in the editor. Writable PDFs save back to the same Drive item. Read-only PDFs open as local copies when Drive allows downloads. Use **Choose PDFs…** to add more. The direct connection works without the Google Drive app. [See Cloud Files on iPad](docs/screenshots/ipad-cloud-files.png)
+
+Folio requests Google’s `drive.file` permission for the files you select. The existing local save queue keeps unsent edits. Before each upload, Folio checks whether the Drive PDF changed and stops if it detects another edit. Simultaneous edits can race, and Folio does not merge them. [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google Picker](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker)
+
+### Configure a development build
+
+1. Create or select a Google Cloud project and enable **Google Drive API** and **Google Picker API**. [Google Cloud API Library](https://console.cloud.google.com/apis/library)
+2. In **Google Auth Platform**, configure Branding and use **External → Testing**. Add your Google account as a test user under **Audience** and `https://www.googleapis.com/auth/drive.file` under **Data Access**. [Google Auth Platform](https://console.cloud.google.com/auth/overview)
+3. Create an **iOS** OAuth client with bundle ID `studio.folio.notes`. Enable the client's custom URI scheme if Google shows that setting. Use the **Client ID** and its **iOS URL scheme** from the client details. [Google OAuth client setup](https://developers.google.com/identity/sign-in/ios/start-integrating)
+4. Create `Drive.local.xcconfig` beside `Drive.xcconfig` with these two settings. The example values illustrate the format.
+
+   ```xcconfig
+   FOLIO_DRIVE_CLIENT_ID = 123-example.apps.googleusercontent.com
+   FOLIO_DRIVE_CALLBACK_SCHEME = com.googleusercontent.apps.123-example
+   ```
+
+5. Build the **Folio** scheme in Xcode. On a signed-in iPad, choose a disposable PDF, add a Pencil mark, wait for **Saved to Google Drive**, and check that the mark appears on the original file at drive.google.com.
+
+`Drive.local.xcconfig` is ignored by Git. The Google refresh token is stored in Keychain. Builds without an OAuth client show the setup link in Cloud Files.
+
+## Automatically save edits through Files or Finder
 
 1. On iPhone or iPad, sign in to the Google Drive app and enable **Drive** under **Files → Browse → More → Edit**. On Mac, sign in to **Google Drive for desktop** so Google Drive appears in Finder. [Apple’s Files setup](https://support.apple.com/en-us/102238) · [Drive for desktop on macOS](https://support.google.com/drive/answer/12178485)
 2. In Folio’s notebook shelf, open the PDF menu beside **+** and choose **Link PDF for auto-save…**. Select an editable PDF in your Google Drive location.
@@ -70,4 +92,4 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible after reopening, one finger can scroll across a page boundary with Pen selected, Endless paper saves edited sections, and the circular toolkit changes tools, colors, and widths. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
-A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.
+A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified. For direct Google Drive, tests cover the picker callback, paginated PDF listing, same-file updates, and the linked notebook save queue using test responses. A live sign-in and upload require a configured client.

@@ -5,6 +5,11 @@ struct DrivePDFSource: Codable, Equatable, Sendable {
     let fileID: String
 }
 
+protocol DrivePDFStore: Sendable {
+    func download(_ source: DrivePDFSource, editing: Bool) async throws -> (DrivePDF, Data)
+    func write(_ bytes: Data, digest: Data, baseline: Data, to source: DrivePDFSource) async throws
+}
+
 struct DrivePDF: Decodable, Identifiable, Sendable {
     struct Capabilities: Decodable, Sendable {
         let canModifyContent: Bool?
@@ -163,7 +168,7 @@ struct DriveFiles: Sendable {
     }
 }
 
-actor GoogleDrive {
+actor GoogleDrive: DrivePDFStore {
     private struct Token: Decodable, Sendable {
         let accessToken: String
         let refreshToken: String?

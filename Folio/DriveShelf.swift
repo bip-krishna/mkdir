@@ -1,0 +1,197 @@
+import AuthenticationServices
+import SwiftUI
+
+struct DriveShelf: View {
+    @Environment(Library.self) private var library
+    @Environment(\.webAuthenticationSession) private var browser
+    let open: (UUID) -> Void
+    @State private var account: DriveAccount?
+    @State private var files: [DrivePDF] = []
+    @State private var query = ""
+    @State private var busy = false
+    @State private var problem: String?
+
+    private var results: [DrivePDF] {
+        query.isEmpty ? files : files.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "externaldrive.fill.badge.icloud").font(.title2)
+                    .frame(width: 46, height: 46).background(FolioStyle.mint, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Google Drive").font(FolioStyle.display(25)).accessibilityAddTraits(.isHeader)
+                    if let email = account?.emailAddress {
+                        Text(email).font(.caption).foregroundStyle(FolioStyle.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+                if busy { ProgressView().controlSize(.small).accessibilityLabel("Working with Google Drive") }
+            }
+            if let configuration = DriveAuthorization.configured {
+                controls(configuration)
+                if account != nil {
+                    TextField("Find a PDF", text: $query)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("searchDrivePDFs")
+                    if results.isEmpty && !busy && problem == nil {
+                        Text(files.isEmpty ? "Choose the PDFs you want to open in Folio." : "No PDFs match your search.")
+                            .font(.subheadline).foregroundStyle(FolioStyle.muted)
+                    }
+                    LazyVStack(spacing: 0) {
+                        ForEach(results) { file in
+                            Divider().overlay(FolioStyle.line)
+                            row(file)
+                        }
+                    }
+                } else if !busy {
+                    Text("Connect your Google account to choose PDFs and save edits back to Drive.")
+                        .font(.subheadline).foregroundStyle(FolioStyle.muted)
+                }
+            } else {
+                Text("Google Drive needs an OAuth client ID in this build.")
+                    .font(.subheadline).foregroundStyle(FolioStyle.muted)
+                    .accessibilityIdentifier("driveNeedsConfiguration")
+                Link("Set up Google Drive", destination: URL(string: "https://github.com/bip-krishna/mkdir#direct-google-drive-access")!)
+                    .font(.subheadline.weight(.semibold))
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle")
+                    .font(.subheadline).foregroundStyle(FolioStyle.ink)
+                    .accessibilityIdentifier("driveProblem")
+            }
+        }
+        .padding(16)
+        .background(FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(FolioStyle.line).allowsHitTesting(false) }
+        .task {
+            await work { try await reload() }
+        }
+    }
+
+    private func controls(_ configuration: DriveAuthorization) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await work { try await connect(configuration) } }
+            } label: {
+                Label(account == nil ? "Connect Google Drive" : "Choose PDFs…", systemImage: account == nil ? "link" : "plus")
+                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
+                    .background(FolioStyle.sky, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("connectGoogleDrive")
+            if account != nil {
+                Button {
+                    Task { await work { try await reload() } }
+                } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Refresh Google Drive PDFs")
+                Menu {
+                    Button("Reconnect Google Drive") {
+                        Task { await work { try await connect(configuration) } }
+                    }
+                    Button("Disconnect Google Drive", role: .destructive) {
+                        Task {
+                            await work {
+                                try await library.googleDrive.disconnect()
+                                account = nil
+                                files = []
+                                query = ""
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .accessibilityLabel("Google Drive connection")
+            }
+        }
+        .disabled(busy)
+    }
+
+    private func row(_ file: DrivePDF) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await activate(file, asCopy: !file.canEdit) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .frame(width: 26).foregroundStyle(FolioStyle.muted)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(file.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        if !file.canDownload || !file.canEdit {
+                            Text(file.canDownload ? "Read-only · Opens a copy" : "Download restricted")
+                                .font(.caption).foregroundStyle(FolioStyle.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward").font(.caption)
+                }
+                .padding(.vertical, 5)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy || !file.canDownload)
+            .accessibilityIdentifier("drivePDF-" + file.id)
+            if file.canEdit && file.canDownload {
+                Menu {
+                    Button("Import a copy") { Task { await activate(file, asCopy: true) } }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Options for \(file.name)")
+            }
+        }
+    }
+
+    private func activate(_ file: DrivePDF, asCopy: Bool) async {
+        guard let account else { return }
+        await work {
+            let source = DrivePDFSource(accountID: account.permissionId, fileID: file.id)
+            let notebook = try await library.openDrivePDF(source, asCopy: asCopy)
+            open(notebook)
+        }
+    }
+
+    private func reload() async throws {
+        account = try await library.googleDrive.account()
+        files = account == nil ? [] : try await library.googleDrive.list()
+    }
+
+    private func connect(_ configuration: DriveAuthorization) async throws {
+        let attempt = try configuration.begin(loginHint: account?.emailAddress)
+        let callback: URL
+        if #available(iOS 17.4, macOS 14.4, *) {
+            callback = try await browser.authenticate(using: attempt.url, callback: .customScheme(configuration.callbackScheme), additionalHeaderFields: [:])
+        } else {
+            callback = try await browser.authenticate(using: attempt.url, callbackURLScheme: configuration.callbackScheme)
+        }
+        let connected = try await library.googleDrive.connect(attempt: attempt, callback: callback)
+        account = connected
+        files = []
+        library.resumeDriveSaves(account: connected)
+        try await reload()
+    }
+
+    private func work(_ operation: () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do { try await operation() }
+        catch DriveIssue.cancelled {}
+        catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
+        catch is CancellationError {}
+        catch { problem = error.localizedDescription }
+    }
+}

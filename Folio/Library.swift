@@ -50,6 +50,8 @@ struct Book: Identifiable, Codable {
 final class Library {
     private(set) var books: [Book] = []
     private let directory: URL
+    let googleDrive: GoogleDrive
+    private let drivePDFs: any DrivePDFStore
     var problem: String?
     private var pending: [UUID: Task<Void, Never>] = [:]
     private var dirty: Set<UUID> = []
@@ -57,7 +59,11 @@ final class Library {
     private var retrySeconds: [UUID: Int] = [:]
     private(set) var syncState: [UUID: PDFSyncState] = [:]
 
-    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Folio/Books")) {
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "Folio/Books"),
+         drivePDFs: (any DrivePDFStore)? = nil) {
+        let googleDrive = GoogleDrive()
+        self.googleDrive = googleDrive
+        self.drivePDFs = drivePDFs ?? googleDrive
         self.directory = directory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -203,14 +209,14 @@ extension Library {
         return false
     }
 
-    @concurrent private static func prepareLinked(_ bytes: Data, title: String) async throws -> ImportedPDF {
-        _ = try LinkedPDFRendering.editableDocument(bytes)
+    @concurrent private static func preparePDF(_ bytes: Data, title: String, linked: Bool = true) async throws -> ImportedPDF {
+        if linked { _ = try LinkedPDFRendering.editableDocument(bytes) }
         return try PDFExchange.decode(bytes, title: title)
     }
 
     func openLinked(_ url: URL) async throws -> UUID {
         let selected = try await LinkedPDF.open(url)
-        let imported = try await Self.prepareLinked(selected.data, title: url.deletingPathExtension().lastPathComponent)
+        let imported = try await Self.preparePDF(selected.data, title: url.deletingPathExtension().lastPathComponent)
         // Recheck after suspension, including when two windows pick the same file.
         for book in books {
             if let link = book.link, let previous = try? LinkedPDF.resolve(link),
@@ -219,9 +225,35 @@ extension Library {
                 return book.id
             }
         }
+        return try addLinked(imported, original: selected.data, link: selected.link)
+    }
+
+    func openDrivePDF(_ source: DrivePDFSource, asCopy: Bool) async throws -> UUID {
+        if !asCopy, let existing = books.first(where: { $0.link?.drive == source }) { return existing.id }
+        let (file, data) = try await drivePDFs.download(source, editing: !asCopy)
+        let title = (file.name as NSString).deletingPathExtension
+        if asCopy {
+            let imported = try await Self.preparePDF(data, title: title, linked: false)
+            try importPDF(imported)
+            return imported.book.id
+        }
+        let imported = try await Self.preparePDF(data, title: title)
+        if let existing = books.first(where: { $0.link?.drive == source }) { return existing.id }
+        let link = PDFLink(filename: file.name, baseline: LinkedPDF.digest(data), drive: source)
+        return try addLinked(imported, original: data, link: link)
+    }
+
+    func resumeDriveSaves(account: DriveAccount) {
+        for book in books where book.link?.drive?.accountID == account.permissionId {
+            if case .needsAccess = syncState[book.id] { syncState[book.id] = nil }
+            scheduleSync(book.id)
+        }
+    }
+
+    private func addLinked(_ imported: ImportedPDF, original: Data, link: PDFLink) throws -> UUID {
         var book = imported.book
-        book.link = selected.link
-        try selected.data.write(to: originalURL(book.id), options: .atomic)
+        book.link = link
+        try original.write(to: originalURL(book.id), options: .atomic)
         do { try importPDF(ImportedPDF(book: book, data: imported.data)) }
         catch { try? FileManager.default.removeItem(at: originalURL(book.id)); throw error }
         return book.id
@@ -233,7 +265,8 @@ extension Library {
     }
 
     private func renewAccess(_ id: UUID, selected: PDFLink) throws {
-        guard var book = books.first(where: { $0.id == id }), var link = book.link else { throw LinkIssue.reconnect }
+        guard var book = books.first(where: { $0.id == id }), var link = book.link,
+              link.drive == nil, selected.drive == nil else { throw LinkIssue.reconnect }
         guard canChangeLink(id) else { return }
         if link.baseline != selected.baseline {
             let record = try pendingSave(for: book)
@@ -320,7 +353,13 @@ extension Library {
                 try encoder.encode(record).write(to: outboxURL(id), options: .atomic)
             }
             let digest = LinkedPDF.digest(record.data)
-            let bookmark = try await LinkedPDF.write(record.data, digest: digest, to: link)
+            let bookmark: Data?
+            if let source = link.drive {
+                try await drivePDFs.write(record.data, digest: digest, baseline: link.baseline, to: source)
+                bookmark = nil
+            } else {
+                bookmark = try await LinkedPDF.write(record.data, digest: digest, to: link)
+            }
             guard var current = books.first(where: { $0.id == id }) else { return }
             current.link?.bookmark = bookmark
             current.link?.baseline = digest
@@ -334,6 +373,8 @@ extension Library {
                 await syncNow(id)
             } else { scheduleSync(id) }
         } catch LinkIssue.changed { syncState[id] = .conflict }
+        catch DriveIssue.signIn { syncState[id] = .needsAccess(DriveIssue.signIn.localizedDescription) }
+        catch DriveIssue.permission { syncState[id] = .needsAccess(DriveIssue.permission.localizedDescription) }
         catch {
             let code = (error as NSError).code
             if error is LinkIssue || ((error as NSError).domain == NSCocoaErrorDomain &&

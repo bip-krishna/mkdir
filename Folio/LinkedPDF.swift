@@ -15,9 +15,10 @@ enum LinkIssue: LocalizedError {
 
 // Stored only in Folio's local notebook. The bookmark grants access to the chosen item.
 struct PDFLink: Codable {
-    var bookmark: Data
+    var bookmark: Data?
     var filename: String
     var baseline: Data
+    var drive: DrivePDFSource?
     var revision = 0
     var savedRevision = 0
     var automatic = true
@@ -44,9 +45,10 @@ enum LinkedPDF {
         #else
         let options: URL.BookmarkResolutionOptions = []
         #endif
+        guard link.drive == nil, let bookmark = link.bookmark else { throw LinkIssue.reconnect }
         var stale = false
         do {
-            let url = try URL(resolvingBookmarkData: link.bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
+            let url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
             return (url, stale)
         } catch { throw LinkIssue.reconnect }
     }
@@ -62,7 +64,7 @@ enum LinkedPDF {
 
     // Compare and replace within the same file-coordination accessor. Never create a
     // missing destination. A provider controls the subsequent upload to its server.
-    @concurrent static func write(_ data: Data, digest newDigest: Data, to link: PDFLink) async throws -> Data {
+    @concurrent static func write(_ data: Data, digest newDigest: Data, to link: PDFLink) async throws -> Data? {
         let (url, stale) = try resolve(link)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }

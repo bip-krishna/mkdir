@@ -11,14 +11,14 @@ struct LinkedPDFBar: View {
 
     private var status: String {
         switch state {
-        case .saving: return "Saving to linked PDF…"
+        case .saving: return link.drive == nil ? "Saving to linked PDF…" : "Uploading to Google Drive…"
         case .conflict: return "PDF changed elsewhere"
         case .needsAccess: return "Check file access"
         case .waiting where link.automatic: return "Waiting to retry"
         default:
             if !link.automatic { return link.hasChanges ? "Paused · unsaved PDF changes" : "Auto-save paused" }
             if link.hasChanges { return "Changes queued" }
-            if link.lastSave != nil { return "Saved to linked PDF" }
+            if link.lastSave != nil { return link.drive == nil ? "Saved to linked PDF" : "Saved to Google Drive" }
             return "Auto-save is on"
         }
     }
@@ -53,7 +53,9 @@ struct LinkedPDFBar: View {
                 Menu {
                     Toggle("Auto-save", isOn: Binding(get: { link.automatic }, set: { library.setAutomatic($0, for: id) }))
                     Button("Sync now") { Task { await library.syncNow(id) } }.disabled(!link.hasChanges || state == .saving)
-                    Button("Reconnect to PDF…") { reconnecting = true }.disabled(state == .saving)
+                    if link.drive == nil {
+                        Button("Reconnect to PDF…") { reconnecting = true }.disabled(state == .saving)
+                    }
                     Divider()
                     Button("Unlink PDF…") { removing = true }.disabled(state == .saving)
                 } label: {

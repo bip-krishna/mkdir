@@ -1,13 +1,14 @@
 import SwiftUI
 
 private enum ShelfSection: String, CaseIterable {
-    case library, linked, paper
+    case library, linked, paper, cloud
 
     var label: String {
         switch self {
         case .library: "Bookshelf"
         case .linked: "Linked PDFs"
         case .paper: "Paper tray"
+        case .cloud: "Cloud Files"
         }
     }
 
@@ -16,6 +17,7 @@ private enum ShelfSection: String, CaseIterable {
         case .library: "books.vertical"
         case .linked: "link"
         case .paper: "square.stack.3d.up"
+        case .cloud: "cloud"
         }
     }
 
@@ -24,6 +26,7 @@ private enum ShelfSection: String, CaseIterable {
         case .library: FolioStyle.blush
         case .linked: FolioStyle.sky
         case .paper: FolioStyle.butter
+        case .cloud: FolioStyle.mint
         }
     }
 }
@@ -71,9 +74,11 @@ struct Shelf: View {
                                              size: wide ? 38 : 29)
                                 Spacer(minLength: 2)
                                 if wide { actions(wide: true) }
-                                if !wide && section != .paper && !library.books.isEmpty { searchButton }
+                                if !wide && (section == .library || section == .linked) && !library.books.isEmpty { searchButton }
                             }
-                            if section == .paper {
+                            if section == .cloud {
+                                DriveShelf { route.append($0) }
+                            } else if section == .paper {
                                 paperLibrary
                             } else {
                                 if (searching || wide) && !library.books.isEmpty { searchField }
@@ -206,7 +211,8 @@ struct Shelf: View {
                 } else {
                     VStack(spacing: 4) {
                         Image(systemName: item.symbol).font(.body.weight(.medium))
-                        Text(item.label).fixedSize(horizontal: true, vertical: false)
+                        Text(item == .cloud ? "Cloud" : item.label)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -224,6 +230,7 @@ struct Shelf: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(item.label)
         .accessibilityIdentifier("shelf-" + item.rawValue)
     }
 
