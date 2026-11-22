@@ -11,12 +11,10 @@ struct Editor: View {
     @State private var exporting = false
     @State private var pageIndex = 0
     @State private var tool = Tool.pen
-    @State private var pigment = Pigment.graphite
-    @State private var nib = PenWidth.medium.rawValue
+    private var inkPreferences = InkPreferences()
     @State private var zoom: CGFloat = 1
     @State private var draft: Mark?
-    // UIKit can replace this tail as the Pencil moves or sends a force update.
-    @State private var previewTail: [InkSample] = []
+    @State private var selectedInk: Set<UUID> = []
     @State private var erasures: Set<UUID> = []
     @State private var undoStack: [Leaf] = []
     @State private var redoStack: [Leaf] = []
@@ -25,6 +23,11 @@ struct Editor: View {
     @State private var textIsFull = false
 
     private var page: Leaf { book.pages[pageIndex] }
+
+    private var pigment: Binding<Pigment> {
+        inkPreferences.pigment(for: tool, darkPaper: page.stock == .midnight && page.pdfPage == nil)
+    }
+    private var nib: Binding<CGFloat> { inkPreferences.width(for: tool) }
 
     var body: some View {
         GeometryReader { proxy in
@@ -41,7 +44,7 @@ struct Editor: View {
                         canvas
                             .clipped()
                             .contentShape(Rectangle())
-                            .folioPencilShortcuts(tool: $tool, pigment: $pigment, nib: $nib)
+                            .folioPencilShortcuts(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip)
                         pageControls(compact: proxy.size.width < 365)
                             .zIndex(1)
                     }
@@ -68,6 +71,7 @@ struct Editor: View {
         }
         .onChange(of: tool) { _, _ in
             finish(true)
+            selectedInk.removeAll()
             endText()
         }
     }
@@ -224,7 +228,21 @@ struct Editor: View {
             let height = width * page.size.height / page.size.width
             ScrollView([.horizontal, .vertical]) {
                 ZStack {
-                    PagePreview(page: visiblePage, draft: displayedDraft, source: page.pdfPage.flatMap { source?.page(at: $0) })
+                    let visible = visiblePage
+                    let background = page.pdfPage.flatMap { source?.page(at: $0) }
+                    #if os(iOS)
+                    PagePreview(page: NativeInkCanvas.underlay(for: visible), source: background)
+                    NativeInkCanvas(pageID: page.id, pageSize: page.size, scale: width / page.size.width,
+                                    marks: visible.ink ?? [], tool: tool, pigment: pigment.wrappedValue,
+                                    nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
+                                    onCommit: addNativeMark)
+                        .id(page.id)
+                        .modifier(DrawingSurface(page: page))
+                        .allowsHitTesting(tool.isInkTool)
+                        .accessibilityHidden(!tool.isInkTool)
+                    #else
+                    PagePreview(page: visible, draft: draft, source: background)
+                    #endif
                     if tool == .text {
                         let scale = width / page.size.width
                         ZStack(alignment: .topLeading) {
@@ -240,28 +258,30 @@ struct Editor: View {
                                 inlineEditor(selected, scale: scale)
                             }
                         }
-                    } else if tool != .hand {
-                        InkInput(move: { confirmed, predicted in
-                            sample(confirmed, predicted: predicted, scale: page.size.width / width)
-                        }, finish: finish)
-                            .id(tool)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityAddTraits(.isImage)
-                            .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
-                            .accessibilityIdentifier("pageCanvas")
-                            .accessibilityValue(page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page")
+                    } else if tool == .lasso {
+                        InkLasso(marks: page.ink ?? [], pageSize: page.size, scale: width / page.size.width,
+                                 selected: $selectedInk, move: moveSelection)
+                            .id(page.id)
+                    } else if tool == .erase {
+                        pointInput(width: width)
                     }
+                    #if os(macOS)
+                    if tool.isInkTool { pointInput(width: width) }
+                    #endif
                 }.frame(width: width, height: height)
                     .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
-                    .shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
+                    .background {
+                        Rectangle().fill(.white).shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
+                    }
                     .padding(14).frame(minWidth: area.size.width)
             }
                 .scrollDisabled(tool != .hand && tool != .text)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        EditorToolPill(tool: $tool, pigment: $pigment, nib: $nib,
+                        EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
                                        zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil)
                         if tool == .text { textInstructions }
+                        if tool == .lasso { selectionControls }
                     }
                 }
                 .background(FolioStyle.cream.overlay { FolioGrid() })
@@ -315,32 +335,66 @@ struct Editor: View {
         textIsFull = false
     }
 
-    private var displayedDraft: Mark? {
-        guard var preview = draft, !previewTail.isEmpty else { return draft }
-        preview.append(previewTail, scale: 1)
-        return preview
+    private func pointInput(width: CGFloat) -> some View {
+        InkInput(move: { sample($0, scale: page.size.width / width) }, finish: finish)
+            .id(tool)
+            .modifier(DrawingSurface(page: page))
     }
 
-    private func sample(_ confirmed: [InkSample], predicted: [InkSample], scale: CGFloat) {
+    private func sample(_ samples: [InkSample], scale: CGFloat) {
         if tool == .erase {
-            let points = confirmed.map { $0.pagePoint(scale: scale) }
+            let points = samples.map { $0.pagePoint(scale: scale) }
             for mark in page.ink ?? [] where mark.hits(any: points) {
                 erasures.insert(mark.id)
             }
-        } else if tool == .pen || tool == .highlight {
+        } else if tool.isInkTool {
             if draft == nil {
-                let highlighted = tool == .highlight
-                draft = Mark(points: [], pigment: pigment, width: highlighted ? 16 : nib, highlighted: highlighted)
+                draft = Mark(points: [], pigment: pigment.wrappedValue, width: nib.wrappedValue, highlighted: tool == .highlight)
             }
-            draft?.append(confirmed, scale: scale)
-            previewTail = predicted.map { $0.scaled(by: scale) }
+            draft?.append(samples, scale: scale)
         }
+    }
+
+    private func addNativeMark(to pageID: UUID, mark: Mark) {
+        guard let index = book.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        var leaf = book.pages[index]
+        if leaf.ink == nil { leaf.ink = [] }
+        leaf.ink?.append(mark)
+        if index == pageIndex { commit(leaf) } else { book.pages[index] = leaf }
+    }
+
+    private var selectionControls: some View {
+        HStack {
+            if selectedInk.isEmpty {
+                Text("Circle or tap handwriting to select it.")
+            } else {
+                Text("\(selectedInk.count) selected")
+                Spacer()
+                Button("Deselect") { selectedInk.removeAll() }
+                Button("Delete", role: .destructive) {
+                    var next = page
+                    next.ink?.removeAll { selectedInk.contains($0.id) }
+                    selectedInk.removeAll()
+                    commit(next)
+                }
+                .accessibilityLabel("Delete selected ink")
+            }
+        }
+        .font(.system(.caption, design: .rounded).weight(.medium))
+        .padding(.horizontal, 12).frame(minHeight: 32)
+        .background(FolioStyle.sky.opacity(0.7), in: Capsule())
+    }
+
+    private func moveSelection(_ offset: CGSize) {
+        guard offset != .zero, !selectedInk.isEmpty else { return }
+        var next = page
+        next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
+        commit(next)
     }
 
     private func finish(_ accepted: Bool) {
         defer {
             draft = nil
-            previewTail = []
             erasures = []
         }
         guard accepted else { return }
@@ -365,12 +419,14 @@ struct Editor: View {
     private func undo() {
         guard let previous = undoStack.popLast() else { return }
         endText()
+        selectedInk.removeAll()
         redoStack.append(page)
         book.pages[pageIndex] = previous
     }
     private func redo() {
         guard let next = redoStack.popLast() else { return }
         endText()
+        selectedInk.removeAll()
         undoStack.append(page)
         book.pages[pageIndex] = next
     }
@@ -379,7 +435,7 @@ struct Editor: View {
         endText()
         pageIndex = index
         draft = nil
-        previewTail = []
+        selectedInk.removeAll()
         erasures = []
         undoStack = []
         redoStack = []
@@ -387,6 +443,19 @@ struct Editor: View {
     private func appendPage() {
         book.pages.append(Leaf(stock: page.stock))
         select(book.pages.count - 1)
+    }
+}
+
+private struct DrawingSurface: ViewModifier {
+    let page: Leaf
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
+            .accessibilityIdentifier("pageCanvas")
+            .accessibilityValue(page.pdfPage == nil ? "\(page.stock.label) paper" : "PDF page")
     }
 }
 

@@ -2,10 +2,11 @@ import SwiftUI
 
 extension View {
     @ViewBuilder
-    func folioPencilShortcuts(tool: Binding<Tool>, pigment: Binding<Pigment>, nib: Binding<CGFloat>) -> some View {
+    func folioPencilShortcuts(tool: Binding<Tool>, pigment: Binding<Pigment>,
+                              nib: Binding<CGFloat>, penTip: Binding<InkPenTip>) -> some View {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .pad {
-            modifier(PencilShortcuts(tool: tool, pigment: pigment, nib: nib))
+            modifier(PencilShortcuts(tool: tool, pigment: pigment, nib: nib, penTip: penTip))
         } else {
             self
         }
@@ -54,6 +55,7 @@ private struct PencilShortcuts: ViewModifier {
     @Binding var tool: Tool
     @Binding var pigment: Pigment
     @Binding var nib: CGFloat
+    @Binding var penTip: InkPenTip
     @State private var previousTool: Tool?
     @State private var palette: PencilPalette?
     @State private var anchor = UnitPoint.top
@@ -80,7 +82,7 @@ private struct PencilShortcuts: ViewModifier {
             }
             .onChange(of: tool) { old, _ in previousTool = old }
             .popover(item: $palette, attachmentAnchor: .point(anchor)) { kind in
-                PencilPaletteView(kind: kind, tool: $tool, pigment: $pigment, nib: $nib)
+                PencilPaletteView(kind: kind, tool: $tool, pigment: $pigment, nib: $nib, penTip: $penTip)
                     .presentationCompactAdaptation(.popover)
             }
     }
@@ -138,77 +140,72 @@ private struct PencilPaletteView: View {
     @Binding var tool: Tool
     @Binding var pigment: Pigment
     @Binding var nib: CGFloat
+    @Binding var penTip: InkPenTip
     @Environment(\.dismiss) private var dismiss
+    @State private var showsOptions = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(kind.rawValue)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if kind == .tools {
-                HStack(spacing: 2) {
-                    ForEach(Tool.allCases, id: \.self) { item in
-                        Button {
-                            tool = item
-                            dismiss()
-                        } label: {
-                            Image(systemName: item.symbol)
-                                .frame(width: 44, height: 44)
-                                .background(item == tool ? item.selectionTint : .clear, in: Capsule())
-                                .overlay {
-                                    if item == tool { Capsule().strokeBorder(FolioStyle.ink, lineWidth: 1.2) }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(item.rawValue.capitalized)
-                        .accessibilityAddTraits(item == tool ? .isSelected : [])
-                    }
-                }
+        let brush = tool.isInkTool ? tool : .pen
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(showsOptions || kind == .attributes ? brush.brushName + " options" : kind.rawValue)
+                    .font(FolioStyle.display(22))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Done") { dismiss() }.foregroundStyle(FolioStyle.accent)
             }
-            HStack(spacing: 2) {
-                ForEach(Pigment.allCases, id: \.self) { item in
+            if kind == .tools && !showsOptions {
+                HStack(spacing: 0) {
+                    ForEach(Tool.allCases, id: \.self) { item in toolButton(item) }
+                }
+                if tool.isInkTool {
+                    QuickInkStrip(tool: tool, pigment: $pigment, nib: $nib)
                     Button {
-                        pigment = item
-                        dismiss()
+                        showsOptions = true
                     } label: {
-                        Circle().fill(Color(cgColor: item.color))
-                            .frame(width: 28, height: 28)
-                            .overlay {
-                                if item == pigment {
-                                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
-                                }
-                            }
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("\(item.rawValue.capitalized) ink")
-                    .accessibilityAddTraits(item == pigment ? .isSelected : [])
-                }
-            }
-            if kind != .colors {
-                Menu {
-                    Picker("Pen width", selection: $nib) {
-                        ForEach(PenWidth.allCases, id: \.self) { width in
-                            Text(width.label).tag(width.rawValue)
+                        HStack {
+                            Text(brush.brushName + " options")
+                            Spacer()
+                            Text(inkWidthLabel(nib)).foregroundStyle(FolioStyle.muted)
+                            Image(systemName: "chevron.forward").font(.caption2)
                         }
+                        .frame(minHeight: 36)
                     }
-                } label: {
-                    HStack {
-                        Text("Pen width")
-                        Spacer()
-                        Text(PenWidth(rawValue: nib)?.label ?? nib.formatted())
-                        Image(systemName: "chevron.up.chevron.down")
-                    }
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
                 }
+            } else {
+                InkInspector(tool: brush, pigment: $pigment, nib: $nib, penTip: $penTip,
+                             colorsOnly: kind == .colors, pickedColor: {
+                    if kind == .colors { dismiss() }
+                })
             }
         }
+        .font(.system(.subheadline, design: .rounded))
         .buttonStyle(.plain)
         .foregroundStyle(FolioStyle.ink)
         .padding(16)
-        .frame(width: 264)
+        .frame(idealWidth: 340, maxWidth: 420)
         .presentationBackground(FolioStyle.sheet)
+    }
+
+    private func toolButton(_ item: Tool) -> some View {
+        Button {
+            if item == tool && item.isInkTool {
+                showsOptions = true
+            } else {
+                tool = item
+                dismiss()
+            }
+        } label: {
+            Image(systemName: item.symbol(for: penTip))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(item == tool ? item.selectionTint : .clear, in: Capsule())
+                .overlay {
+                    if item == tool { Capsule().strokeBorder(FolioStyle.ink, lineWidth: 1) }
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(item.rawValue.capitalized)
+        .accessibilityAddTraits(item == tool ? .isSelected : [])
     }
 }
 #endif

@@ -4,27 +4,60 @@ struct EditorToolPill: View {
     @Binding var tool: Tool
     @Binding var pigment: Pigment
     @Binding var nib: CGFloat
+    @Binding var penTip: InkPenTip
     @Binding var zoom: CGFloat
     @Binding var stock: Stock
     let isPDF: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var showsInspector = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(labelled: true).fixedSize(horizontal: true, vertical: false)
-            row(labelled: false).fixedSize(horizontal: true, vertical: false)
-            ScrollView(.horizontal) {
-                row(labelled: false)
+        VStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                row(labelled: true).fixedSize(horizontal: true, vertical: false)
+                row(labelled: false).fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal) { row(labelled: false) }
+                    .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .modifier(PillSurface(opaque: reduceTransparency))
+            .padding(.horizontal, 8)
+
+            if offersQuickStrip && tool.isInkTool {
+                QuickInkStrip(tool: tool, pigment: $pigment, nib: $nib)
+            }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .modifier(PillSurface(opaque: reduceTransparency))
-        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
+        .popover(isPresented: $showsInspector, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(tool.brushName + " options").font(FolioStyle.display(23))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done") { showsInspector = false }
+                        .accessibilityIdentifier("doneInkOptions")
+                }
+                InkInspector(tool: tool, pigment: $pigment, nib: $nib, penTip: $penTip)
+            }
+            .padding(16)
+            .frame(idealWidth: 292, maxWidth: 320)
+            .foregroundStyle(FolioStyle.ink)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("brushInspector")
+            .presentationCompactAdaptation(.popover)
+            .presentationBackground(FolioStyle.sheet)
+        }
+    }
+
+    private var offersQuickStrip: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        true
+        #endif
     }
 
     private func row(labelled: Bool) -> some View {
@@ -33,10 +66,14 @@ struct EditorToolPill: View {
                 let title = item.rawValue.capitalized
                 let selected = tool == item
                 Button {
-                    tool = item
+                    if selected && item.isInkTool {
+                        showsInspector = true
+                    } else {
+                        tool = item
+                    }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: item.symbol)
+                        Image(systemName: item.symbol(for: penTip))
                             .font(.system(size: 17, weight: selected ? .semibold : .medium))
                         if labelled {
                             Text(title)
@@ -57,6 +94,7 @@ struct EditorToolPill: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(title)
+                .accessibilityHint(selected && item.isInkTool ? "Opens brush options" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .help(title)
             }
@@ -67,31 +105,28 @@ struct EditorToolPill: View {
                 .padding(.horizontal, 4)
                 .accessibilityHidden(true)
 
-            Menu {
-                Picker("Ink", selection: $pigment) {
-                    ForEach(Pigment.allCases, id: \.self) { ink in
-                        Text(ink.rawValue.capitalized).tag(ink)
+            if tool.isInkTool {
+                Button { showsInspector = true } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(cgColor: pigment.color))
+                            .overlay { Circle().strokeBorder(FolioStyle.ink.opacity(0.4), lineWidth: 1) }
+                            .frame(width: 16, height: 16)
+                        Text(inkWidthLabel(nib))
+                            .font(.system(.caption, design: .rounded).weight(.semibold)).monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                Picker("Pen width", selection: $nib) {
-                    ForEach(PenWidth.allCases, id: \.self) { width in
-                        Text(width.label).tag(width.rawValue)
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color(cgColor: pigment.color))
-                        .frame(width: 18, height: 18)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                .accessibilityLabel(tool.brushName + " options")
+                .accessibilityValue("\(pigment.rawValue.capitalized), \(inkWidthLabel(nib))")
+                .accessibilityIdentifier("brushOptions")
+                .help(tool.brushName + " options")
             }
-            .accessibilityLabel("Ink settings")
-            .accessibilityValue(pigment.rawValue.capitalized)
-            .help("Ink settings")
 
             Menu {
                 Picker("Page zoom", selection: $zoom) {
@@ -148,6 +183,7 @@ extension Tool {
         case .highlight: FolioStyle.butter
         case .erase: FolioStyle.mint
         case .text: FolioStyle.lavender
+        case .lasso: FolioStyle.sky
         }
     }
 }
