@@ -41,6 +41,7 @@ struct Editor: View {
                         canvas
                             .clipped()
                             .contentShape(Rectangle())
+                            .folioPencilShortcuts(tool: $tool, pigment: $pigment, nib: $nib)
                         pageControls(compact: proxy.size.width < 365)
                             .zIndex(1)
                     }
