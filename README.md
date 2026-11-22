@@ -77,6 +77,10 @@ The pen and highlighter keep independent colors and widths. Tap a swatch or widt
 - Write a function such as \`y = x²\` or \`y = sin(x)\`, pause, then tap **Plot** to put the graph on the notebook page. Tap the pencil icon to review the equation and preview a different axis range.
 - If the handwriting needs correction, tap **Review math**. You can also circle a calculation with **Lasso → Solve** to edit what Folio read and insert the answer or plot.
 
+Once you accept an answer or plot, Folio links it to the source strokes. Erase or rewrite part of the equation with the Pen, then pause. Folio replaces the linked ink and keeps the graph’s axis range. If the new expression is incomplete or ambiguous, the old result clears and **Review math** lets you correct it. The links travel with an editable Folio notebook. An exported PDF shows the current result as ink. [Updated handwritten answer](docs/screenshots/ipad-updated-answer.png) · [Updated graph](docs/screenshots/ipad-updated-graph.png)
+
+When opening a notebook from beta 3, Folio can recover a link if it can reproduce the saved generated strokes at their original location. Moved or manually altered legacy ink stays editable as ordinary ink.
+
 Math recognition runs on the device using Apple's PencilKit and Vision APIs. **Page settings → Automatic math suggestions** controls the inline prompts. Answers and graphs save as editable ink, so they take part in undo, PDF export, and notebook sync. [Apple's PencilKit handwriting documentation](https://developer.apple.com/documentation/pencilkit/recognizing-handwriting-and-converting-to-text)
 
 [Handwritten answer on iPad](docs/screenshots/ipad-math.png) · [Graph on the page](docs/screenshots/ipad-math-plot.png)
