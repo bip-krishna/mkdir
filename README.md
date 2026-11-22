@@ -21,8 +21,19 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 - Select the pen, highlighter, or stroke eraser to mark a page. Choose the ink swatch for pen width and color. Undo and redo apply to the current page during editing.
 - Choose **Edit page text** to enter text. **Done** applies it to the page. Use **Add page** for a new sheet.
 - Select the hand to pan. Page settings offer zoom levels. A page rail appears in wider windows, and the bottom controls work in compact layouts.
-- Import a PDF from the shelf. Folio keeps a local working copy. Export from the editor to create a PDF with the visible pages, text, and marks. The original notebook keeps its editable strokes. PDF exports are for reading and sharing; interactive forms and links are not preserved.
-- Notebooks save on the current device. The system file picker supports installed storage providers. Import and export are explicit file operations. Automatic Google Drive write-back is outside this version.
+- Choose **Open PDF → Import a copy** on the shelf for a local working copy. Export from the editor to create a PDF with the visible pages, text, and marks. The original notebook keeps its editable strokes. PDF exports are for reading and sharing; interactive forms and links are not preserved.
+- Notebooks save on the current device. For automatic write-back, open a linked PDF as described below.
+
+## Automatically save edits to Google Drive
+
+1. On iPhone or iPad, sign in to the Google Drive app and enable **Drive** under **Files → Browse → More → Edit**. On Mac, sign in to **Google Drive for desktop** so Google Drive appears in Finder.
+2. In Folio’s notebook shelf, open the PDF menu beside **+** and choose **Link PDF for auto-save…**. Select an editable PDF in your Google Drive location.
+3. Mark up the page or enter text and choose **Done**. Folio groups changes for about two seconds and writes back to the selected PDF. **Saved to linked PDF** means the file provider accepted the write. Google Drive handles the upload and its timing.
+4. Use **Sync** in the editor to save immediately, pause automatic saves, reconnect file access, or unlink. Reopen the notebook from the shelf to continue editing. Unlinking keeps the editable notebook on this device.
+
+Folio keeps the original PDF and editable notes locally. Pending saves survive relaunch, and temporary write failures retry while the app can run. When the provider reports different file contents, Folio preserves both versions and stops writing. Export a copy to keep your edits separately. To work from the latest Drive version, unlink the old notebook and open the changed PDF as a new linked notebook. This workflow does not merge simultaneous edits across devices.
+
+Linked saves add PDF annotations to the existing document and retain a private original so undo can remove previously synced marks. Encrypted PDFs and PDFs with signature restrictions are available only through the copy workflow when their permissions allow it. Existing copy-only notebooks stay local. To start syncing one of those PDFs, open its Drive original with **Link PDF for auto-save…**; edits in the earlier notebook remain there.
 
 ## Keyboard shortcuts
 

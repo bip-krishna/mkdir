@@ -18,11 +18,9 @@ enum LinkedPDFRendering {
             var permissions: CGPDFDictionaryRef?
             var form: CGPDFDictionaryRef?
             var flags = 0
-            if CGPDFDictionaryGetDictionary(catalog, "Perms", &permissions) ||
-                (CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form) &&
-                 CGPDFDictionaryGetInteger(form!, "SigFlags", &flags) && flags != 0) {
-                throw LinkIssue.protectedPDF
-            }
+            if CGPDFDictionaryGetDictionary(catalog, "Perms", &permissions) { throw LinkIssue.protectedPDF }
+            if CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form), let form,
+               CGPDFDictionaryGetInteger(form, "SigFlags", &flags), flags != 0 { throw LinkIssue.protectedPDF }
         }
         return doc
     }
@@ -30,7 +28,18 @@ enum LinkedPDFRendering {
     // Always build from the private original. Removing or undoing a Folio stroke
     // therefore removes it from the next save without duplicating earlier markup.
     @concurrent static func render(_ book: Book, original: URL) async throws -> Data {
-        let doc = try editableDocument(Data(contentsOf: original))
+        let data = try Data(contentsOf: original)
+        #if os(macOS)
+        // PDFKit creates AppKit-backed annotation adaptors when it writes markup.
+        // Keep their creation and destruction on the main actor.
+        return try await MainActor.run { try encode(book, original: data) }
+        #else
+        return try encode(book, original: data)
+        #endif
+    }
+
+    private static func encode(_ book: Book, original: Data) throws -> Data {
+        let doc = try editableDocument(original)
         let originalCount = doc.pageCount
         for (index, leaf) in book.pages.enumerated() {
             if let number = leaf.pdfPage {
@@ -63,15 +72,9 @@ enum LinkedPDFRendering {
                     bounds = bounds.insetBy(dx: -mark.width, dy: -mark.width)
                     let local = points.map { CGPoint(x: $0.x - bounds.minX, y: $0.y - bounds.minY) }
                     path.move(to: local[0])
-                    for p in local.dropFirst() {
-                        #if os(macOS)
-                        path.line(to: p)
-                        #else
-                        path.addLine(to: p)
-                        #endif
-                    }
-                    if local.count == 1 {
-                        let end = CGPoint(x: local[0].x + 0.01, y: local[0].y)
+                    var ends = Array(local.dropFirst())
+                    if ends.isEmpty { ends.append(CGPoint(x: local[0].x + 0.01, y: local[0].y)) }
+                    for end in ends {
                         #if os(macOS)
                         path.line(to: end)
                         #else

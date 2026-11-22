@@ -29,6 +29,10 @@ struct Editor: View {
             HStack(spacing: 0) {
                 if wide { pageRail.frame(width: 144); Divider() }
                 VStack(spacing: 0) {
+                    if let link = book.link {
+                        LinkedPDFBar(id: book.id, link: link)
+                        Divider()
+                    }
                     tools
                     Divider()
                     canvas

@@ -5,6 +5,7 @@ struct Shelf: View {
     @Environment(Library.self) private var library
     @State private var route: [UUID] = []
     @State private var creating = false
+    @State private var linkSelection = false
     @State private var pickingPDF = false
     @State private var readingPDF = false
     @State private var renaming: Book?
@@ -21,9 +22,13 @@ struct Shelf: View {
                             Text("Notebooks").font(.system(size: 44, weight: .medium, design: .serif))
                         }
                         Spacer()
-                        Button { pickingPDF = true } label: {
-                            Image(systemName: "rectangle.and.paperclip").font(.title3).frame(width: 40, height: 40)
-                        }.buttonStyle(.plain).accessibilityLabel("Import PDF").help("Import PDF").keyboardShortcut("i", modifiers: [.command, .shift])
+                        Menu {
+                            Button("Link PDF for auto-save…") { linkSelection = true; pickingPDF = true }
+                            Button("Import a copy…") { linkSelection = false; pickingPDF = true }
+                                .keyboardShortcut("i", modifiers: [.command, .shift])
+                        } label: {
+                            Label("Open PDF", systemImage: "rectangle.and.paperclip").labelStyle(.iconOnly).font(.title3).frame(width: 40, height: 40)
+                        }.menuStyle(.button).buttonStyle(.plain).fixedSize().accessibilityIdentifier("openPDF").accessibilityLabel("Open PDF").help("Open PDF from Google Drive or Files")
                         Button { creating = true } label: { Image(systemName: "plus").font(.title3.bold()).frame(width: 40, height: 40) }
                             .buttonStyle(.plain).foregroundStyle(Color.parchment).background(Color.graphite, in: Circle())
                             .accessibilityIdentifier("newNotebook").accessibilityLabel("New notebook").keyboardShortcut("n", modifiers: [.command, .shift])
@@ -62,14 +67,20 @@ struct Shelf: View {
         }
         .disabled(readingPDF)
         .overlay { if readingPDF { ProgressView("Importing PDF…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
-        .fileImporter(isPresented: $pickingPDF, allowedContentTypes: [.pdf]) { result in
+        .pickPDF(isPresented: $pickingPDF) { result in
             Task {
                 readingPDF = true
                 defer { readingPDF = false }
                 do {
-                    let imported = try await PDFExchange.readFile(result.get())
-                    try library.importPDF(imported)
-                    route.append(imported.book.id)
+                    let url = try result.get()
+                    if linkSelection {
+                        let id = try await library.openLinked(url)
+                        route.append(id)
+                    } else {
+                        let imported = try await PDFExchange.readFile(url)
+                        try library.importPDF(imported)
+                        route.append(imported.book.id)
+                    }
                 } catch where (error as NSError).code == NSUserCancelledError { }
                 catch { library.problem = error.localizedDescription }
             }
