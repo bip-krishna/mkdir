@@ -203,7 +203,7 @@ actor GoogleDrive: DrivePDFStore {
         return credentials?.account
     }
 
-    func connect(attempt: DriveAuthorization.Attempt, callback: URL) async throws -> DriveAccount {
+    func connect(attempt: DriveAuthorization.Attempt, callback: URL, expectedAccountID: String? = nil) async throws -> DriveAccount {
         guard let config else { throw DriveIssue.configuration }
         _ = try account()
         let active = generation
@@ -211,6 +211,7 @@ actor GoogleDrive: DrivePDFStore {
         let token = try await Self.token(config.exchange(code: code, verifier: attempt.verifier))
         let identity = try await files.account(token: token.accessToken)
         guard !identity.permissionId.isEmpty, active == generation else { throw DriveIssue.signIn }
+        if let expectedAccountID, identity.permissionId != expectedAccountID { throw DriveIssue.wrongAccount }
         let previous = credentials?.account.permissionId == identity.permissionId ? credentials?.refreshToken : nil
         guard let refreshToken = token.refreshToken ?? previous else { throw DriveIssue.signIn }
         let saved = DriveCredentials(account: identity, refreshToken: refreshToken)

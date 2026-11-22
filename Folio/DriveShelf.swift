@@ -47,7 +47,7 @@ struct DriveShelf: View {
                         }
                     }
                 } else if !busy {
-                    Text("Connect your Google account to choose PDFs and save edits back to Drive.")
+                    Text("Sign in once to link PDFs and sync notebooks with Google Drive.")
                         .font(.subheadline).foregroundStyle(FolioStyle.muted)
                 }
             } else {
@@ -74,9 +74,9 @@ struct DriveShelf: View {
     private func controls(_ configuration: DriveAuthorization) -> some View {
         HStack(spacing: 8) {
             Button {
-                Task { await work { try await connect(configuration) } }
+                Task { await work { try await connect(configuration, purpose: account == nil ? .signIn : .choosePDFs) } }
             } label: {
-                Label(account == nil ? "Connect Google Drive" : "Choose PDFs…", systemImage: account == nil ? "link" : "plus")
+                Label(account == nil ? "Sign in with Google" : "Choose PDFs…", systemImage: account == nil ? "link" : "plus")
                     .font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 44)
                     .background(FolioStyle.sky, in: Capsule())
                     .contentShape(Capsule())
@@ -94,7 +94,7 @@ struct DriveShelf: View {
                 .accessibilityLabel("Refresh Google Drive PDFs")
                 Menu {
                     Button("Reconnect Google Drive") {
-                        Task { await work { try await connect(configuration) } }
+                        Task { await work { try await connect(configuration, purpose: .signIn) } }
                     }
                     Button("Disconnect Google Drive", role: .destructive) {
                         Task {
@@ -168,15 +168,16 @@ struct DriveShelf: View {
         files = account == nil ? [] : try await library.googleDrive.list()
     }
 
-    private func connect(_ configuration: DriveAuthorization) async throws {
-        let attempt = try configuration.begin(loginHint: account?.emailAddress)
+    private func connect(_ configuration: DriveAuthorization, purpose: DriveAuthorization.Purpose) async throws {
+        let expected = account?.permissionId
+        let attempt = try configuration.begin(purpose, loginHint: account?.emailAddress)
         let callback: URL
         if #available(iOS 17.4, macOS 14.4, *) {
             callback = try await browser.authenticate(using: attempt.url, callback: .customScheme(configuration.callbackScheme), additionalHeaderFields: [:])
         } else {
             callback = try await browser.authenticate(using: attempt.url, callbackURLScheme: configuration.callbackScheme)
         }
-        let connected = try await library.googleDrive.connect(attempt: attempt, callback: callback)
+        let connected = try await library.googleDrive.connect(attempt: attempt, callback: callback, expectedAccountID: expected)
         account = connected
         files = []
         library.resumeDriveSaves(account: connected)

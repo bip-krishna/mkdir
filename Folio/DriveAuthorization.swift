@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 enum DriveIssue: LocalizedError {
-    case configuration, callback, cancelled, signIn, permission, invalidResponse, keychain
+    case configuration, callback, cancelled, signIn, wrongAccount, permission, invalidResponse, keychain
     case request(Int)
 
     var errorDescription: String? {
@@ -12,6 +12,7 @@ enum DriveIssue: LocalizedError {
         case .callback: "Google’s sign-in response could not be verified. Try connecting again."
         case .cancelled: "Google sign-in was cancelled."
         case .signIn: "Reconnect the original Google account from Cloud Files."
+        case .wrongAccount: "Choose files with the Google account currently connected to Folio."
         case .permission: "Google Drive denied access. Check your permission or select the file again in Cloud Files."
         case .invalidResponse: "Google Drive returned an incomplete response. Try again."
         case .keychain: "Folio couldn’t access the saved Google connection in Keychain."
@@ -65,16 +66,20 @@ struct DriveAuthorization: Sendable {
         }
     }
 
-    func begin(loginHint: String?) throws -> Attempt {
+    enum Purpose { case signIn, choosePDFs }
+
+    func begin(_ purpose: Purpose, loginHint: String? = nil) throws -> Attempt {
         let state = try Self.random()
         let verifier = try Self.random()
         let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         var query: [(String, String)] = [
             ("client_id", clientID), ("redirect_uri", callback), ("response_type", "code"),
             ("scope", Self.scope), ("state", state), ("code_challenge", challenge), ("code_challenge_method", "S256"),
-            ("access_type", "offline"), ("prompt", "consent"), ("trigger_onepick", "true"),
-            ("allow_multiple", "true"), ("mimetypes", "application/pdf")
+            ("access_type", "offline"), ("prompt", "consent")
         ]
+        if purpose == .choosePDFs {
+            query += [("trigger_onepick", "true"), ("allow_multiple", "true"), ("mimetypes", "application/pdf")]
+        }
         if let loginHint { query.append(("login_hint", loginHint)) }
         var components = URLComponents()
         components.scheme = "https"

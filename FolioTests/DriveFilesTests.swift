@@ -5,7 +5,7 @@ import Testing
 struct DriveFilesTests {
     @Test func pickerUsesOnlySelectedFileScopeAndVerifiesTheRoundTrip() throws {
         let setup = try #require(DriveAuthorization(clientID: "123-example.apps.googleusercontent.com"))
-        let attempt = try setup.begin(loginHint: nil)
+        let attempt = try setup.begin(.choosePDFs)
         let values = try #require(URLComponents(url: attempt.url, resolvingAgainstBaseURL: false)?.queryItems)
         func value(_ key: String) -> String? { values.first(where: { $0.name == key })?.value }
         #expect(value("scope") == DriveAuthorization.scope)
@@ -22,6 +22,15 @@ struct DriveFilesTests {
         }
         let form = try #require(setup.exchange(code: "a+b&c", verifier: attempt.verifier).httpBody)
         #expect(String(decoding: form, as: UTF8.self).contains("code=a%2Bb%26c"))
+    }
+
+    @Test func signInGrantsOfflineAccessWithoutOpeningThePicker() throws {
+        let setup = try #require(DriveAuthorization(clientID: "123-example.apps.googleusercontent.com"))
+        let attempt = try setup.begin(.signIn)
+        let query = try #require(URLComponents(url: attempt.url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.contains(URLQueryItem(name: "access_type", value: "offline")))
+        #expect(query.contains(URLQueryItem(name: "scope", value: DriveAuthorization.scope)))
+        #expect(!query.contains { $0.name == "trigger_onepick" || $0.name == "mimetypes" })
     }
 
     @Test func selectedPDFListPaginatesAndFiltersResponses() async throws {
