@@ -1,4 +1,7 @@
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 final class BrushFlow: XCTestCase {
@@ -93,5 +96,50 @@ final class BrushFlow: XCTestCase {
             XCTAssertTrue((options.value as? String)?.contains("Snow") == true)
             XCTAssertTrue(app.buttons["quickWidth-fine"].isSelected)
         }
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad && app.frame.height > app.frame.width {
+            app.buttons["quickInk-cobalt"].activate()
+            app.buttons["quickWidth-broad"].activate()
+            stroke(0.15, 0.59, 0.88, 0.59)
+            assertCount(5)
+            app.buttons["Notebooks"].activate()
+            app.descendants(matching: .any)["shelf-library"].firstMatch.activate()
+            let notebook = app.descendants(matching: .any)["book-Ink study"].firstMatch
+            XCTAssertTrue(notebook.waitForExistence(timeout: 5))
+            notebook.activate()
+            XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+            assertCount(5)
+            try assertContinuousCobaltLine(in: canvas.frame, app: app)
+        }
+        #endif
     }
+
+    #if os(iOS)
+    // Count inked columns in a thin strip across a restored stroke. A missing
+    // drawing tile leaves a wide gap even when the saved stroke count is correct.
+    private func assertContinuousCobaltLine(in page: CGRect, app: XCUIApplication) throws {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let strip = CGRect(x: page.minX + 0.20 * page.width - app.frame.minX,
+                           y: page.minY + 0.59 * page.height - app.frame.minY - 8,
+                           width: 0.63 * page.width, height: 16)
+        let crop = try XCTUnwrap(image.cropping(to: strip.applying(CGAffineTransform(scaleX: scale, y: scale)).integral))
+        let width = crop.width, height = crop.height
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var inkedColumns = 0
+        for x in 0..<width {
+            if (0..<height).contains(where: { y in
+                let offset = (y * width + x) * 4
+                let blue = Int(pixels[offset + 2])
+                return blue > 120 && blue > Int(pixels[offset]) + 65 && blue > Int(pixels[offset + 1]) + 35
+            }) { inkedColumns += 1 }
+        }
+        XCTAssertGreaterThan(Double(inkedColumns) / Double(width), 0.97,
+                             "Reopened handwriting should remain continuous across the page.")
+    }
+    #endif
 }

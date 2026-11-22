@@ -52,11 +52,13 @@ enum PencilArtwork {
             for x in stride(from: rect.minX, to: rect.maxX, by: side) {
                 let tile = CGRect(x: x, y: y, width: min(side, rect.maxX - x), height: min(side, rect.maxY - y))
                 autoreleasepool {
-                    #if os(macOS)
-                    let image = drawing.image(from: tile, scale: scale)
-                    let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                    #else
                     var bitmap: CGImage?
+                    #if os(macOS)
+                    NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+                        let image = drawing.image(from: tile, scale: scale)
+                        bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                    }
+                    #else
                     UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
                         bitmap = drawing.image(from: tile, scale: scale).cgImage
                     }

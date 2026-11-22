@@ -231,9 +231,9 @@ struct Editor: View {
                     let visible = visiblePage
                     let background = page.pdfPage.flatMap { source?.page(at: $0) }
                     #if os(iOS)
-                    PagePreview(page: NativeInkCanvas.underlay(for: visible), source: background)
+                    WritingPage(page: visible, source: background)
                     NativeInkCanvas(pageID: page.id, pageSize: page.size, scale: width / page.size.width,
-                                    marks: visible.ink ?? [], tool: tool, pigment: pigment.wrappedValue,
+                                    tool: tool, pigment: pigment.wrappedValue,
                                     nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
                                     onCommit: addNativeMark)
                         .id(page.id)

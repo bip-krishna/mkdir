@@ -193,6 +193,36 @@ enum Paper {
     }
 }
 
+// A completed stroke changes the ink layer. Keep the PDF, text, and any older
+// interleaved marks in their own view so the next pen-up can reuse that backdrop.
+#if os(iOS)
+struct WritingPage: View {
+    let page: Leaf
+    let source: CGPDFPage?
+
+    var body: some View {
+        let marks = page.ink ?? []
+        let start = marks.lastIndex { $0.pencilDrawing == nil }.map { $0 + 1 } ?? marks.startIndex
+        var backdrop = page
+        backdrop.ink = start == 0 ? nil : Array(marks[..<start])
+        return PrintedPage(page: backdrop, source: source, rendersAsynchronously: false)
+            .overlay {
+                if start < marks.endIndex {
+                    let strokes = marks[start...].compactMap { $0.pencilDrawing?.strokes.first }
+                    Canvas { canvas, size in
+                        canvas.withCGContext { ctx in
+                            ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
+                            PencilArtwork.draw(PKDrawing(strokes: strokes), in: ctx)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .aspectRatio(page.size, contentMode: .fit)
+    }
+}
+#endif
+
 struct PagePreview: View {
     let page: Leaf
     var draft: Mark?

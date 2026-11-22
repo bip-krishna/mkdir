@@ -6,28 +6,11 @@ struct NativeInkCanvas: UIViewRepresentable {
     let pageID: UUID
     let pageSize: CGSize
     let scale: CGFloat
-    let marks: [Mark]
     let tool: Tool
     let pigment: Pigment
     let nib: CGFloat
     let penTip: InkPenTip
     var onCommit: (UUID, Mark) -> Void
-
-    // Older and cross-platform marks can be interleaved with PencilKit strokes.
-    // Keep their original z-order. PencilKit owns the uninterrupted top ink layer.
-    static func nativeTail(of marks: [Mark]) -> ArraySlice<Mark> {
-        let start = marks.lastIndex { $0.pencilDrawing == nil }.map { $0 + 1 } ?? marks.startIndex
-        return marks[start...]
-    }
-
-    static func underlay(for page: Leaf) -> Leaf {
-        guard let marks = page.ink else { return page }
-        let split = nativeTail(of: marks).startIndex
-        guard split < marks.endIndex else { return page }
-        var paper = page
-        paper.ink = Array(marks[..<split])
-        return paper
-    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(pageID: pageID, onCommit: onCommit)
@@ -66,7 +49,6 @@ struct NativeInkCanvas: UIViewRepresentable {
             let brush = Brush(highlighted: tool == .highlight, pigment: pigment, width: nib, tip: penTip)
             coordinator.select(brush, on: canvas)
         }
-        coordinator.display(Self.nativeTail(of: marks), on: canvas)
     }
 
     static func dismantleUIView(_ canvas: Canvas, coordinator: Coordinator) {
@@ -104,10 +86,11 @@ struct NativeInkCanvas: UIViewRepresentable {
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         let pageID: UUID
         var onCommit: (UUID, Mark) -> Void
-        private var displayed: [Mark] = []
-        private var deferredDisplay: [Mark]?
         private var brush: Brush?
         private var toolStarts: [(date: Date, brush: Brush)] = []
+        private var activeStart: Date?
+        private var receivedCount = 0
+        private var confirmed: [Mark] = []
         private var settling: Task<Void, Never>?
 
         init(pageID: UUID, onCommit: @escaping (UUID, Mark) -> Void) {
@@ -121,46 +104,45 @@ struct NativeInkCanvas: UIViewRepresentable {
             canvas.tool = newBrush.nativeTool
         }
 
-        func display(_ marks: ArraySlice<Mark>, on canvas: PKCanvasView) {
-            guard !marks.elementsEqual(displayed, by: { $0.id == $1.id && $0.pencilDrawing == $1.pencilDrawing }) else {
-                deferredDisplay = nil
-                return
-            }
-            // Overwriting PKDrawing discards in-flight pressure estimates. Hold an
-            // undo, lasso move or erasure until the stroke has landed or cancelled.
-            if !toolStarts.isEmpty || canvas.drawing.strokes.count > displayed.count {
-                deferredDisplay = Array(marks)
-            } else {
-                replaceDrawing(Array(marks), on: canvas)
-            }
-        }
-
-        private func replaceDrawing(_ marks: [Mark], on canvas: PKCanvasView) {
-            displayed = marks
-            deferredDisplay = nil
-            canvas.drawing = PKDrawing(strokes: marks.compactMap { $0.pencilDrawing?.strokes.first })
-        }
-
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             guard let brush else { return }
-            toolStarts.append((Date(), brush))
+            let date = Date()
+            activeStart = date
+            toolStarts.append((date, brush))
         }
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             let state = canvasView.drawingGestureRecognizer.state
-            if state == .cancelled || state == .failed {
-                _ = toolStarts.popLast()
-                if toolStarts.isEmpty, let deferredDisplay { replaceDrawing(deferredDisplay, on: canvasView) }
+            endUse(on: canvasView, cancelled: state == .cancelled || state == .failed)
+        }
+
+        func endUse(on canvas: PKCanvasView, cancelled: Bool) {
+            if cancelled, let activeStart {
+                toolStarts.removeAll { $0.date == activeStart }
             }
+            activeStart = nil
+            canvasViewDrawingDidChange(canvas)
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            let strokes = canvasView.drawing.strokes
-            guard strokes.count > displayed.count, let brush else { return }
-            var additions: [Mark] = []
-            for stroke in strokes.dropFirst(displayed.count) {
-                // UIKit can deliver final pressure after a tool change or after
-                // the next stroke begins. Match settings to the pen-down time.
+            captureConfirmed(from: canvasView)
+            guard activeStart == nil, toolStarts.isEmpty, receivedCount > 0 else { return }
+
+            // The synchronous paper canvas takes ownership in this transaction.
+            // PencilKit stays empty between gestures, including when a popover
+            // obscures the page. Its Metal tiles never replay saved handwriting.
+            receivedCount = 0
+            canvasView.drawing = PKDrawing()
+            publish()
+            settling?.cancel()
+            settling = nil
+        }
+
+        private func captureConfirmed(from canvas: PKCanvasView) {
+            let strokes = canvas.drawing.strokes
+            guard strokes.count > receivedCount, let brush else { return }
+            for stroke in strokes.dropFirst(receivedCount) {
+                // A second stroke can begin before the first has final pressure.
                 let started = stroke.path.creationDate
                 let index = toolStarts.indices.min {
                     abs(toolStarts[$0].date.timeIntervalSince(started)) < abs(toolStarts[$1].date.timeIntervalSince(started))
@@ -169,32 +151,31 @@ struct NativeInkCanvas: UIViewRepresentable {
                 if let index { toolStarts.removeFirst(index + 1) }
                 let mark = Mark(pencilStroke: stroke, pageScale: 1, pigment: settings.pigment,
                                 width: settings.width, highlighted: stroke.ink.inkType == .marker)
-                additions.append(mark)
+                confirmed.append(mark)
             }
-            displayed.append(contentsOf: additions)
-            if let deferred = deferredDisplay {
-                let combined = deferred + additions
-                if toolStarts.isEmpty { replaceDrawing(combined, on: canvasView) }
-                else { deferredDisplay = combined }
-            }
-            for mark in additions { onCommit(pageID, mark) }
-            if toolStarts.isEmpty {
-                settling?.cancel()
-                settling = nil
-            }
+            receivedCount = strokes.count
+        }
+
+        private func publish() {
+            let completed = confirmed
+            confirmed.removeAll(keepingCapacity: true)
+            for mark in completed { onCommit(pageID, mark) }
         }
 
         func finish(on canvas: PKCanvasView) {
-            canvasViewDrawingDidChange(canvas)
+            // Navigation can detach the live surface while another stroke waits
+            // for pressure. Save every confirmed stroke against its original leaf.
+            activeStart = nil
+            captureConfirmed(from: canvas)
+            publish()
             guard !toolStarts.isEmpty else {
                 canvas.delegate = nil
                 return
             }
-            // Retain this page's canvas and callback across a page change until
-            // PencilKit publishes delayed force. A cancelled stroke has no callback.
             settling = Task { @MainActor [self, canvas] in
                 try? await Task.sleep(for: .seconds(2))
-                canvasViewDrawingDidChange(canvas)
+                captureConfirmed(from: canvas)
+                publish()
                 canvas.delegate = nil
                 settling = nil
             }

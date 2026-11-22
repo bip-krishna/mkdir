@@ -15,66 +15,90 @@ final class NativeInkCanvasTests: XCTestCase {
         return PKStroke(ink: pen.nativeTool.ink, path: PKStrokePath(controlPoints: samples, creationDate: date))
     }
 
-    private func mark(at point: CGPoint) -> Mark {
-        Mark(pencilStroke: stroke(at: point), pageScale: 1, pigment: .ocean, width: 3, highlighted: false)
-    }
-
-    func testLiveTailPreservesOrderingWithLegacyMarks() {
-        let first = mark(at: .zero)
-        let legacy = Mark(points: [.zero], pigment: .moss, width: 2, highlighted: false)
-        let top = mark(at: CGPoint(x: 80, y: 70))
-        var page = Leaf()
-        page.ink = [first, legacy, top]
-        XCTAssertEqual(NativeInkCanvas.underlay(for: page).ink?.map(\.id), [first.id, legacy.id])
-        XCTAssertEqual(NativeInkCanvas.nativeTail(of: page.ink!).map(\.id), [top.id])
-    }
-
-    func testMoveUndoAndEraseUpdateLiveCanvasWithoutReportingNewInk() throws {
-        let coordinator = NativeInkCanvas.Coordinator(pageID: UUID()) { _, _ in XCTFail("Replaying saved ink created a stroke") }
-        let canvas = PKCanvasView()
-        let original = mark(at: CGPoint(x: 12, y: 22))
-        let moved = original.translated(by: CGSize(width: 30, height: 20))
-        coordinator.select(pen, on: canvas)
-        for mark in [original, moved, original] {
-            coordinator.display([mark], on: canvas)
-            coordinator.canvasViewDrawingDidChange(canvas)
-            let expected = try XCTUnwrap(mark.pencilDrawing)
-            XCTAssertEqual(canvas.drawing.bounds, expected.bounds)
-            XCTAssertEqual(canvas.drawing.strokes.first?.transform, expected.strokes.first?.transform)
-        }
-        coordinator.display([], on: canvas)
-        coordinator.canvasViewDrawingDidChange(canvas)
-        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
-    }
-
-    func testDelayedStrokeIsCommittedOnceToOriginalPageAfterUndoAndToolChange() throws {
+    func testFinalStrokeMovesToPageExactlyOnceAndClearsLiveCanvas() throws {
         let pageID = UUID()
-        var additions: [Mark] = []
+        var additions = [Mark]()
         let coordinator = NativeInkCanvas.Coordinator(pageID: pageID) { id, mark in
             XCTAssertEqual(id, pageID)
             additions.append(mark)
         }
         let canvas = PKCanvasView()
-        let earlier = mark(at: .zero)
         coordinator.select(pen, on: canvas)
-        coordinator.display([earlier], on: canvas)
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
         coordinator.canvasViewDidBeginUsingTool(canvas)
-        let fresh = stroke(at: CGPoint(x: 70, y: 85))
         coordinator.canvasViewDidEndUsingTool(canvas)
-        coordinator.display([], on: canvas)
-        coordinator.select(.init(highlighted: true, pigment: .rose, width: 16, tip: .monoline), on: canvas)
-        // PencilKit publishes the final stroke after the editor has switched tools.
-        canvas.drawing = PKDrawing(strokes: canvas.drawing.strokes + [fresh])
+        let native = PKDrawing(strokes: [stroke(at: .zero)])
+        canvas.drawing = native
         coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertEqual(additions.count, 1)
+        XCTAssertEqual(additions.first?.pencilDrawing?.bounds, native.bounds)
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
+        // Undo in the editor removes the persisted mark. A late delegate
+        // notification must never republish the cleared stroke.
+        additions.removeAll()
         coordinator.canvasViewDrawingDidChange(canvas)
         coordinator.finish(on: canvas)
-        XCTAssertEqual(additions.count, 1)
-        let saved = try XCTUnwrap(additions.first)
-        XCTAssertEqual(saved.pigment, pen.pigment)
-        XCTAssertEqual(saved.width, pen.width)
-        XCTAssertFalse(saved.highlighted)
+        XCTAssertTrue(additions.isEmpty)
+    }
+
+    func testRapidStrokesSettleTogetherWithOriginalSettings() throws {
+        var saved = [Mark]()
+        let coordinator = NativeInkCanvas.Coordinator(pageID: UUID()) { _, mark in saved.append(mark) }
+        let canvas = PKCanvasView()
+        coordinator.select(pen, on: canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        let first = stroke(at: .zero)
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        let next = NativeInkCanvas.Brush(highlighted: false, pigment: .rose, width: 7, tip: .fountain)
+        coordinator.select(next, on: canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [first])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertTrue(saved.isEmpty)
         XCTAssertEqual(canvas.drawing.strokes.count, 1)
-        XCTAssertEqual(canvas.drawing.bounds, saved.pencilDrawing?.bounds)
+        let second = stroke(at: CGPoint(x: 70, y: 85))
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [first, second])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertEqual(saved.map(\.pigment), [pen.pigment, next.pigment])
+        XCTAssertEqual(saved.map(\.width), [pen.width, next.width])
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
+    }
+
+    func testCancellingTheNextStrokePublishesEarlierConfirmedInk() {
+        var saved = [Mark]()
+        let coordinator = NativeInkCanvas.Coordinator(pageID: UUID()) { _, mark in saved.append(mark) }
+        let canvas = PKCanvasView()
+        coordinator.select(pen, on: canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        let first = stroke(at: .zero)
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        canvas.drawing = PKDrawing(strokes: [first])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        coordinator.endUse(on: canvas, cancelled: true)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
+    }
+
+    func testPageSwitchSavesConfirmedAndDelayedInkToTheOriginalLeaf() {
+        let originalPage = UUID()
+        var saved = [UUID]()
+        let coordinator = NativeInkCanvas.Coordinator(pageID: originalPage) { id, _ in saved.append(id) }
+        let canvas = PKCanvasView()
+        coordinator.select(pen, on: canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        let first = stroke(at: .zero)
+        coordinator.canvasViewDidEndUsingTool(canvas)
+        coordinator.canvasViewDidBeginUsingTool(canvas)
+        let second = stroke(at: CGPoint(x: 30, y: 50))
+        canvas.drawing = PKDrawing(strokes: [first])
+        coordinator.finish(on: canvas)
+        XCTAssertEqual(saved, [originalPage])
+        canvas.drawing = PKDrawing(strokes: [first, second])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertEqual(saved, [originalPage, originalPage])
     }
 }
 #endif

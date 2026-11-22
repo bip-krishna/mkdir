@@ -4,6 +4,27 @@ import XCTest
 @testable import Folio
 
 final class PencilArtworkTests: XCTestCase {
+    @MainActor
+    func testWhiteInkStaysWhiteWhenSystemAppearanceIsDark() throws {
+        let spline = stroke(at: [CGPoint(x: 14, y: 20), CGPoint(x: 42, y: 28), CGPoint(x: 66, y: 20)])
+        let white = PKStroke(ink: PKInk(.pen, color: .white), path: spline.path)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 320,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let draw = { PencilArtwork.draw(PKDrawing(strokes: [white]), in: ctx, scale: 2) }
+        #if os(macOS)
+        try XCTUnwrap(NSAppearance(named: .darkAqua)).performAsCurrentDrawingAppearance(draw)
+        #else
+        UITraitCollection(userInterfaceStyle: .dark).performAsCurrent(draw)
+        #endif
+        let bytes = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let hasWhite = (0..<(80 * 60)).contains { pixel in
+            let i = pixel * 4
+            return bytes[i] > 220 && bytes[i + 1] > 220 && bytes[i + 2] > 220 && bytes[i + 3] > 220
+        }
+        XCTAssertTrue(hasWhite)
+    }
+
     private func stroke(at locations: [CGPoint]) -> PKStroke {
         let points = locations.enumerated().map { index, location in
             let width = CGFloat(2 + 4 * index)
