@@ -8,7 +8,7 @@ The sample *Botanical studies* notebook shows how Folio adapts from an iPhone to
 
 | iPhone 18 Pro | 11-inch iPad Pro | MacBook Air |
 | :---: | :---: | :---: |
-| [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="iPhone bookshelf with illustrated spiral covers and a paper tray">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad editor with a taped notebook title, willow sketch and page thumbnails">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a cream tool tray and a dotted drawing page">](docs/screenshots/mac-editor.png) |
+| [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="iPhone bookshelf with illustrated spiral covers and a paper tray">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad editor with a floating tool pill above a willow sketch">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a floating tool pill and a dotted drawing page">](docs/screenshots/mac-editor.png) |
 | [View iPhone editor](docs/screenshots/iphone-editor.png) | [View iPad shelf](docs/screenshots/ipad-shelf.png) | [View Mac shelf](docs/screenshots/mac-shelf.png) |
 
 The text tool places the cursor beside the sketch to type “leaf tip.” [Typing on iPhone](docs/screenshots/iphone-inline-text.png) · [Typing on iPad](docs/screenshots/ipad-inline-text.png)
@@ -26,6 +26,14 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 - Select the hand to pan. Page settings offer zoom levels. A page rail appears in wider windows, and the bottom controls work in compact layouts.
 - Choose **Open PDF → Import a copy** on the shelf for a local working copy. Export from the editor to create a PDF with the visible pages, text, and marks. The original notebook keeps its editable strokes. PDF exports are for reading and sharing; interactive forms and links are not preserved.
 - Notebooks save on the current device. For automatic write-back, open a linked PDF as described below.
+
+## Write with Apple Pencil on iPad
+
+Choose **Pen** in the floating tool pill. Light pressure makes a fine line and firmer pressure makes a thicker one. Short strokes and dots work for punctuation. The highlighter keeps an even width. The pill uses Liquid Glass on iPadOS 26 and later and switches to an opaque paper surface when Reduce Transparency is on.
+
+- **Double tap** the side of Apple Pencil Pro or Apple Pencil (2nd generation). Choose **Switch Between Current Tool and Eraser** in iPad Settings to erase a stroke and double tap back to your writing tool.
+- **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected. Choose a tool, ink color, or pen width. When the Pencil tip is hovering over the canvas, Folio places the palette near it.
+- Change either gesture in **Settings → Apple Pencil**. Folio also supports the previous-tool, color-palette, and ink-attributes actions where iPadOS offers them. Turn on **Only Draw with Apple Pencil** there to keep fingers from making ink marks. [Apple Pencil settings](https://support.apple.com/guide/ipad/ipadc55b6c7a/ipados)
 
 ## Automatically save edits to Google Drive
 
@@ -50,6 +58,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-The Xcode UI suite creates a grid notebook from the Paper tray, verifies its saved paper, types in two places, draws a stroke, checks undo and redo, adds a page, and reopens the notebook. On Mac, another test opens a PDF through the system file picker and reads back the annotation after Folio saves. The unit tests cover text placement, file conflicts, and recovery after an interrupted save. Physical Apple Pencil behavior still needs a device test.
+The Xcode UI suite switches tools in the pill, types in two places, draws a stroke, checks undo and redo, adds a page, and reopens the notebook. It also checks paper selection and the Mac file picker. Unit tests exercise Pencil gesture preferences, pressure changes, old notebooks, and the widths and positions of ink paths in a reopened linked PDF. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
 A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.
