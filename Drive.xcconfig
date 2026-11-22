@@ -1,0 +1,4 @@
+// The optional local file sets FOLIO_DRIVE_CLIENT_ID to an iOS OAuth client ID.
+FOLIO_DRIVE_CLIENT_ID =
+FOLIO_DRIVE_CALLBACK_SCHEME = studio.folio.unconfigured-drive
+#include? "Drive.local.xcconfig"

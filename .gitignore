@@ -3,3 +3,5 @@ DerivedData/
 xcuserdata/
 *.xcresult
 /build/
+
+/Drive.local.xcconfig
