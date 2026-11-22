@@ -111,19 +111,21 @@ struct EditorToolPill: View {
                         Circle()
                             .fill(Color(cgColor: pigment.color))
                             .overlay { Circle().strokeBorder(FolioStyle.ink.opacity(0.4), lineWidth: 1) }
-                            .frame(width: 16, height: 16)
+                            .frame(width: labelled ? 16 : 12, height: labelled ? 16 : 12)
                         Text(inkWidthLabel(nib))
                             .font(.system(.caption, design: .rounded).weight(.semibold)).monospacedDigit()
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
+                        if labelled {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 44)
+                    .padding(.horizontal, labelled ? 6 : 0)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(tool.brushName + " options")
-                .accessibilityValue("\(pigment.rawValue.capitalized), \(inkWidthLabel(nib))")
+                .accessibilityValue("\(pigment.label), \(inkWidthLabel(nib))")
                 .accessibilityIdentifier("brushOptions")
                 .help(tool.brushName + " options")
             }

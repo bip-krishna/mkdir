@@ -19,6 +19,8 @@ final class BrushFlow: XCTestCase {
         let options = app.buttons["brushOptions"]
         XCTAssertTrue(options.waitForExistence(timeout: 10))
         app.buttons["Pen"].activate()
+        let colorWell = app.descendants(matching: .any)["customInkPicker"].firstMatch
+        XCTAssertTrue(colorWell.waitForExistence(timeout: 5))
         #if os(iOS)
         app.buttons["inkTip-monoline"].activate()
         #endif

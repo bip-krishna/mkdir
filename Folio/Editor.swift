@@ -134,7 +134,7 @@ struct Editor: View {
                     let selected = pageIndex == index
                     Button { select(index) } label: {
                         VStack(spacing: 8) {
-                            PagePreview(page: leaf, source: leaf.pdfPage.flatMap { source?.page(at: $0) })
+                            PagePreview(page: leaf, source: leaf.pdfPage.flatMap { source?.page(at: $0) }, thumbnail: true)
                                 .frame(width: 74, height: 90)
                             HStack(spacing: 5) {
                                 if selected { Image(systemName: "bookmark.fill").font(.caption2) }

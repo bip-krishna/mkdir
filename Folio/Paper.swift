@@ -16,34 +16,6 @@ enum Tool: String, CaseIterable {
     }
 }
 
-enum Pigment: String, Codable, CaseIterable {
-    case graphite, ocean, brick, moss
-    case snow, cobalt, scarlet, rose, violet, teal
-    case sunflower, mint, sky, lilac
-
-    static let penColors: [Pigment] = [.graphite, .snow, .cobalt, .scarlet, .rose, .ocean, .brick, .moss, .violet, .teal]
-    static let markerColors: [Pigment] = [.sunflower, .rose, .mint, .sky, .lilac]
-
-    var color: CGColor {
-        switch self {
-        case .graphite: CGColor(srgbRed: 0.14, green: 0.15, blue: 0.13, alpha: 1)
-        case .ocean: CGColor(srgbRed: 0.16, green: 0.31, blue: 0.58, alpha: 1)
-        case .brick: CGColor(srgbRed: 0.65, green: 0.24, blue: 0.16, alpha: 1)
-        case .moss: CGColor(srgbRed: 0.20, green: 0.41, blue: 0.24, alpha: 1)
-        case .snow: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        case .cobalt: CGColor(srgbRed: 0.20, green: 0.46, blue: 1, alpha: 1)
-        case .scarlet: CGColor(srgbRed: 0.96, green: 0.18, blue: 0.21, alpha: 1)
-        case .rose: CGColor(srgbRed: 1, green: 0.39, blue: 0.64, alpha: 1)
-        case .violet: CGColor(srgbRed: 0.53, green: 0.29, blue: 0.75, alpha: 1)
-        case .teal: CGColor(srgbRed: 0.02, green: 0.51, blue: 0.49, alpha: 1)
-        case .sunflower: CGColor(srgbRed: 1, green: 0.79, blue: 0.16, alpha: 1)
-        case .mint: CGColor(srgbRed: 0.38, green: 0.88, blue: 0.53, alpha: 1)
-        case .sky: CGColor(srgbRed: 0.26, green: 0.75, blue: 0.99, alpha: 1)
-        case .lilac: CGColor(srgbRed: 0.72, green: 0.54, blue: 0.98, alpha: 1)
-        }
-    }
-}
-
 struct Mark: Codable, Identifiable {
     var id = UUID()
     var points: [CGPoint]
@@ -56,7 +28,7 @@ struct Mark: Codable, Identifiable {
     var inkColor: CGColor {
         guard highlighted else { return pigment.color }
         // Highlighters in older notebooks always used yellow, even when a pen color was selected.
-        let marker = Pigment.markerColors.contains(pigment) ? pigment : .sunflower
+        let marker = pigment.isCustom || Pigment.markerColors.contains(pigment) ? pigment : .sunflower
         return marker.color.copy(alpha: 0.43) ?? marker.color
     }
 
@@ -225,9 +197,10 @@ struct PagePreview: View {
     let page: Leaf
     var draft: Mark?
     var source: CGPDFPage?
+    var thumbnail = false
 
     var body: some View {
-        PrintedPage(page: page, source: source)
+        PrintedPage(page: page, source: source, rendersAsynchronously: thumbnail)
             .overlay {
                 if let draft {
                     Canvas { canvas, size in
@@ -249,9 +222,10 @@ struct PagePreview: View {
 private struct PrintedPage: View {
     let page: Leaf
     let source: CGPDFPage?
+    let rendersAsynchronously: Bool
 
     var body: some View {
-        Canvas { canvas, size in
+        Canvas(rendersAsynchronously: rendersAsynchronously) { canvas, size in
             canvas.withCGContext { ctx in
                 ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
                 Paper.draw(page, in: ctx, source: source)

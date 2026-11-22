@@ -38,6 +38,9 @@ struct InkInspector: View {
                 Spacer()
                 Text(pigment.label)
                     .foregroundStyle(FolioStyle.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                CustomInkColors(tool: tool, pigment: $pigment, showsRemembered: true, slot: 40)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 5), spacing: 1) {
                 ForEach(tool.colors, id: \.self) { color in
@@ -104,6 +107,7 @@ struct QuickInkStrip: View {
                 InkSwatch(color: color, selected: color == pigment, slot: slot) { pigment = color }
                     .accessibilityIdentifier("quickInk-" + color.rawValue)
             }
+            CustomInkColors(tool: tool, pigment: $pigment, showsRemembered: false, slot: slot)
             Rectangle().fill(FolioStyle.line).frame(width: 1, height: 17).padding(.horizontal, 4)
             ForEach(PenWidth.allCases, id: \.self) { size in
                 InkWidthChoice(size: size, tool: tool, nib: $nib, labelled: false, slot: slot)
@@ -111,6 +115,52 @@ struct QuickInkStrip: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct CustomInkColors: View {
+    let tool: Tool
+    @Binding var pigment: Pigment
+    let showsRemembered: Bool
+    let slot: CGFloat
+
+    @AppStorage("folio.pen.lastCustomColor") private var lastPen = ""
+    @AppStorage("folio.marker.lastCustomColor") private var lastMarker = ""
+
+    private var customSwatch: Pigment? {
+        if pigment.isCustom { return pigment }
+        return Pigment(rawValue: tool == .highlight ? lastMarker : lastPen)
+    }
+
+    private var pickerColor: Binding<CGColor> {
+        Binding(get: { (customSwatch ?? pigment).color }, set: { value in
+            guard let chosen = Pigment(customColor: value) else { return }
+            if tool == .highlight { lastMarker = chosen.rawValue }
+            else { lastPen = chosen.rawValue }
+            pigment = chosen
+        })
+    }
+
+    var body: some View {
+        if let swatch = customSwatch, showsRemembered || pigment == swatch {
+            InkSwatch(color: swatch, selected: pigment == swatch, slot: slot) { pigment = swatch }
+                .accessibilityIdentifier((showsRemembered ? "inkColor-" : "quickInk-") + swatch.rawValue)
+        }
+        ColorPicker("Add custom ink color", selection: pickerColor, supportsOpacity: false)
+            .labelsHidden()
+            .overlay {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(FolioStyle.ink)
+                    .padding(2)
+                    .background(FolioStyle.sheet, in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: slot, height: 44)
+            .accessibilityLabel("Add custom ink color")
+            .accessibilityIdentifier(showsRemembered ? "customInkPicker" : "quickCustomInkPicker")
+            .help("Add custom ink color")
     }
 }
 
@@ -182,8 +232,4 @@ private struct InkWidthChoice: View {
 
 func inkWidthLabel(_ width: CGFloat) -> String {
     "\(Double(width).formatted(.number.precision(.fractionLength(0...1)))) pt"
-}
-
-private extension Pigment {
-    var label: String { rawValue.capitalized }
 }
