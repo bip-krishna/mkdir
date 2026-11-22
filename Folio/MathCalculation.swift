@@ -10,17 +10,9 @@ enum MathCalculation {
             expression = expression.trimmingCharacters(in: .whitespaces)
         }
 
-        expression = expression
-            .replacingOccurrences(of: "×", with: "*")
-            .replacingOccurrences(of: "·", with: "*")
-            .replacingOccurrences(of: "÷", with: "/")
-            .replacingOccurrences(of: "⁄", with: "/")
-            .replacingOccurrences(of: "−", with: "-")
-            .replacingOccurrences(of: "π", with: "pi")
-            .replacingOccurrences(of: "²", with: "^2")
-            .replacingOccurrences(of: "³", with: "^3")
+        expression = normalized(expression)
             .replacingOccurrences(of: #"(?<=[0-9)])\s*x\s*(?=[0-9(])"#, with: "*", options: .regularExpression)
-        guard expression.range(of: #"^[0-9a-z.,+*/^() -]+$"#, options: .regularExpression) != nil,
+        guard isAllowed(expression),
               expression.contains(where: { $0.isASCII && $0.isNumber }) || expression.contains("pi")
         else { return nil }
 
@@ -34,7 +26,26 @@ enum MathCalculation {
             .infix("^"): { pow($0[0], $0[1]) }
         ])
         guard let number = try? calculation.evaluate(), number.isFinite else { return nil }
-        if number == 0 { return "0" }
-        return String(format: "%.12g", locale: Locale(identifier: "en_US_POSIX"), number)
+        return format(number)
+    }
+
+    static func format(_ number: Double) -> String {
+        number == 0 ? "0" : String(format: "%.12g", locale: Locale(identifier: "en_US_POSIX"), number)
+    }
+
+    static func normalized(_ expression: String) -> String {
+        expression
+            .replacingOccurrences(of: "×", with: "*")
+            .replacingOccurrences(of: "·", with: "*")
+            .replacingOccurrences(of: "÷", with: "/")
+            .replacingOccurrences(of: "⁄", with: "/")
+            .replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: "²", with: "^2")
+            .replacingOccurrences(of: "³", with: "^3")
+            .replacingOccurrences(of: "π", with: "pi")
+    }
+
+    static func isAllowed(_ expression: String) -> Bool {
+        expression.range(of: #"^[0-9a-z.,+*/^() -]+\z"#, options: .regularExpression) != nil
     }
 }
