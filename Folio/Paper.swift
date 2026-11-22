@@ -24,6 +24,7 @@ struct Mark: Codable, Identifiable {
     var highlighted: Bool
     var pressures: [CGFloat]?
     var pencilDrawing: PKDrawing?
+    var generatedMath: Bool? = nil
 
     var inkColor: CGColor {
         guard highlighted else { return pigment.color }

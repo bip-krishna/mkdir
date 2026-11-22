@@ -3,48 +3,70 @@ import Vision
 
 struct MathInkRow: Sendable {
     let expression: [Mark]
+    let rightSide: [Mark]
     let source: [Mark]
     let bounds: CGRect
     let hasEquals: Bool
 
     static func selection(_ marks: [Mark]) -> Self? {
-        guard !marks.isEmpty, marks.count <= 128,
-              marks.allSatisfy({ !$0.highlighted && !$0.points.isEmpty }) else { return nil }
-        let bounds = bounds(of: marks)
+        let selected = marks.filter { $0.generatedMath != true }
+        guard !selected.isEmpty, selected.count <= 128,
+              selected.allSatisfy({ !$0.highlighted && !$0.points.isEmpty }) else { return nil }
+        let bounds = bounds(of: selected)
         guard !bounds.isNull, bounds.width <= 550, bounds.height <= 100 else { return nil }
-        let equal = marks.count > 2 && equalsSign(marks[marks.count - 2], marks[marks.count - 1]) != nil
-        return Self(expression: equal ? Array(marks.dropLast(2)) : marks, source: marks, bounds: bounds, hasEquals: equal)
+        if let equation = recentEquation(selected), equation.source.count == selected.count { return equation }
+        return Self(expression: selected, rightSide: [], source: selected, bounds: bounds, hasEquals: false)
     }
 
-    static func endingInEquals(_ marks: [Mark]) -> Self? {
-        guard marks.count > 2,
-              let equals = equalsSign(marks[marks.count - 2], marks[marks.count - 1]) else { return nil }
-        // Walk left from the equals sign. Nearby marks on other lines and
-        // isolated marks farther left belong to different writing.
+    static func recentEquation(_ marks: [Mark]) -> Self? {
+        guard marks.count >= 3, let latest = marks.last, latest.generatedMath != true else { return nil }
+        for index in (max(1, marks.count - 20)..<(marks.count - 1)).reversed() {
+            guard let equals = equalsSign(marks[index], marks[index + 1]),
+                  let equation = equation(in: marks, after: index, equals: equals),
+                  equation.source.contains(where: { $0.id == latest.id }) else { continue }
+            return equation
+        }
+        return nil
+    }
+
+    private static func equation(in marks: [Mark], after index: Int, equals: CGRect) -> Self? {
         let tolerance = max(12, min(36, equals.width))
-        // The equals sign is shorter than many digits. Keep the top bar of a
-        // 7 and other separated strokes above the equal sign's centerline.
+        // Keep detached glyph parts such as the top of a handwritten seven.
         let lineTolerance = max(16, min(50, equals.width * 1.45))
-        let candidates = marks.dropLast(2).suffix(96).compactMap { mark -> (Mark, CGRect)? in
-            guard !mark.highlighted else { return nil }
+        let candidates = marks.suffix(112).enumerated().compactMap { offset, mark -> (Mark, CGRect)? in
+            let markIndex = marks.count - min(112, marks.count) + offset
+            guard markIndex != index, markIndex != index + 1,
+                  !mark.highlighted, mark.generatedMath != true else { return nil }
             let rect = bounds(of: mark)
-            guard !rect.isNull, rect.maxX <= equals.minX + 2,
-                  equals.minX - rect.maxX <= 470, rect.height <= tolerance * 2,
+            guard !rect.isNull, rect.height <= lineTolerance * 2,
                   abs(rect.midY - equals.midY) <= lineTolerance else { return nil }
             return (mark, rect)
-        }.sorted { $0.1.maxX > $1.1.maxX }
-
-        var cursor = equals.minX
-        var ids = Set<UUID>()
-        for (item, rect) in candidates {
-            guard cursor - rect.maxX <= tolerance * 1.5 else { break }
-            cursor = min(cursor, rect.minX)
-            ids.insert(item.id)
         }
-        let expression = marks.dropLast(2).filter { ids.contains($0.id) }
-        guard expression.count >= 2 else { return nil }
-        let source = expression + marks.suffix(2)
-        return Self(expression: expression, source: source, bounds: bounds(of: source), hasEquals: true)
+        let left = candidates.filter { $0.1.maxX <= equals.minX + 2 && $0.1.midX < equals.minX }
+            .sorted { $0.1.maxX > $1.1.maxX }
+        let right = candidates.filter { $0.1.minX >= equals.maxX - 2 && $0.1.midX > equals.maxX }
+            .sorted { $0.1.minX < $1.1.minX }
+        var cursor = equals.minX
+        var leftIDs = Set<UUID>()
+        for (mark, rect) in left {
+            guard cursor - rect.maxX <= tolerance * 1.5, equals.minX - rect.minX <= 465 else { break }
+            cursor = min(cursor, rect.minX)
+            leftIDs.insert(mark.id)
+        }
+        guard !leftIDs.isEmpty else { return nil }
+        cursor = equals.maxX
+        var rightIDs = Set<UUID>()
+        for (mark, rect) in right {
+            guard rect.minX - cursor <= tolerance * 1.5, rect.maxX - equals.maxX <= 465 else { break }
+            cursor = max(cursor, rect.maxX)
+            rightIDs.insert(mark.id)
+        }
+        let leftStrokes = marks.filter { leftIDs.contains($0.id) }
+        let rightStrokes = marks.filter { rightIDs.contains($0.id) }
+        let source = leftStrokes + Array(marks[index...index + 1]) + rightStrokes
+        let bounds = bounds(of: source)
+        guard bounds.width <= 550 else { return nil }
+        return Self(expression: leftStrokes, rightSide: rightStrokes, source: source, bounds: bounds, hasEquals: true)
     }
 
     func isPresent(in marks: [Mark]) -> Bool {
@@ -63,7 +85,7 @@ struct MathInkRow: Sendable {
     }
 
     private static func equalsSign(_ first: Mark, _ second: Mark) -> CGRect? {
-        guard !first.highlighted, !second.highlighted else { return nil }
+        guard !first.highlighted, !second.highlighted, first.generatedMath != true, second.generatedMath != true else { return nil }
         let a = bounds(of: first), b = bounds(of: second)
         let width = max(a.width, b.width)
         guard width >= 5, width <= 65, min(a.width, b.width) >= width * 0.62,
@@ -80,17 +102,97 @@ struct MathReading {
     let needsReview: Bool
 
     init(native: String?, optical: String?) {
-        let nativeAnswer = native.flatMap(MathCalculation.result)
-        let opticalAnswer = optical.flatMap(MathCalculation.result)
-        if opticalAnswer != nil { input = optical ?? "" }
-        else if nativeAnswer != nil { input = native ?? "" }
+        let nativeMath = native.flatMap(PageMath.init)
+        let opticalMath = optical.flatMap(PageMath.init)
+        if opticalMath != nil { input = optical ?? "" }
+        else if nativeMath != nil { input = native ?? "" }
         else { input = optical ?? native ?? "" }
-        needsReview = nativeAnswer != nil && opticalAnswer != nil && nativeAnswer != opticalAnswer
+
+        if let nativeMath, let opticalMath, let native, let optical {
+            if nativeMath.isEquation || opticalMath.isEquation {
+                needsReview = MathCalculation.normalized(native.lowercased()).filter { !$0.isWhitespace } !=
+                    MathCalculation.normalized(optical.lowercased()).filter { !$0.isWhitespace }
+            } else {
+                needsReview = nativeMath.answer != opticalMath.answer
+            }
+        } else {
+            needsReview = false
+        }
     }
 }
 
 enum MathHandwriting {
-    @concurrent static func read(_ marks: [Mark]) async -> MathReading {
+    @concurrent static func read(_ row: MathInkRow) async -> MathReading {
+        let left = await candidates(row.expression)
+        guard !row.rightSide.isEmpty, !Task.isCancelled else {
+            return MathReading(native: left.native, optical: left.optical)
+        }
+        let right = await candidates(row.rightSide)
+        func join(_ a: String?, _ b: String?) -> String? {
+            guard let a, let b else { return nil }
+            return a + " = " + b
+        }
+        let split = MathReading(native: join(left.native, right.native), optical: join(left.optical, right.optical))
+        if PageMath(split.input) != nil { return split }
+        let mixedCandidates = [join(left.optical, right.native), join(left.native, right.optical)]
+        let mixed = mixedCandidates.compactMap { $0 }.first { PageMath($0) != nil }
+        if let mixed { return MathReading(native: mixed, optical: nil) }
+        let whole = await candidates(row.source)
+        let wholeReading = MathReading(native: whole.native, optical: whole.optical)
+        if PageMath(wholeReading.input) != nil { return wholeReading }
+
+        // Short isolated x and y glyphs sometimes produce no OCR result.
+        let leftGlyph = variableGlyph(row.expression)
+        let rightGlyph = variableGlyph(row.rightSide)
+        let leftOptions = [leftGlyph, left.optical, left.native]
+        let rightOptions = [rightGlyph, right.optical, right.native]
+        for lhs in leftOptions {
+            for rhs in rightOptions {
+                if let input = join(lhs, rhs), PageMath(input) != nil {
+                    return MathReading(native: input, optical: nil)
+                }
+            }
+        }
+        return wholeReading
+    }
+
+    private static func variableGlyph(_ marks: [Mark]) -> String? {
+        guard marks.count == 2, let first = Diagonal(marks[0]), let second = Diagonal(marks[1]),
+              first.slope * second.slope < 0 else { return nil }
+        let positive = first.slope > 0 ? first : second
+        let negative = first.slope < 0 ? first : second
+        let y = (negative.intercept - positive.intercept) / (positive.slope - negative.slope)
+        let forward = (y - positive.top.y) / positive.height
+        let back = (y - negative.top.y) / negative.height
+        if (0.24...0.76).contains(forward), (0.24...0.76).contains(back) { return "x" }
+        if (0.78...1.17).contains(forward), (0.28...0.78).contains(back),
+           negative.height >= positive.height * 1.25 { return "y" }
+        return nil
+    }
+
+    private struct Diagonal {
+        let top: CGPoint
+        let height: CGFloat
+        let slope: CGFloat
+        var intercept: CGFloat { top.x - slope * top.y }
+
+        init?(_ mark: Mark) {
+            guard let first = mark.points.first, let last = mark.points.last else { return nil }
+            let (top, bottom) = first.y < last.y ? (first, last) : (last, first)
+            let height = bottom.y - top.y
+            guard height >= 9 else { return nil }
+            let slope = (bottom.x - top.x) / height
+            guard (0.2...2.4).contains(abs(slope)),
+                  mark.points.allSatisfy({ abs($0.x - top.x - ($0.y - top.y) * slope) <= max(2, height * 0.11) })
+            else { return nil }
+            self.top = top
+            self.height = height
+            self.slope = slope
+        }
+    }
+
+    private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: String?) {
+        guard !Task.isCancelled else { return (nil, nil) }
         var native: String?
         if #available(iOS 27.0, macOS 27.0, *) {
             let glyphs = marks.flatMap { $0.pencilDrawing?.strokes ?? [] }
@@ -100,8 +202,7 @@ enum MathHandwriting {
                 native = await recognizer.recognizedText()
             }
         }
-        let optical = Task.isCancelled ? nil : readWithVision(marks)
-        return MathReading(native: native, optical: optical)
+        return (native, Task.isCancelled ? nil : readWithVision(marks))
     }
 
     private static func readWithVision(_ marks: [Mark]) -> String? {

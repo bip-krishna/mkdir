@@ -5,7 +5,8 @@ import Testing
 struct MathNotesTests {
     @Test(arguments: [
         ("12 × 8 =", "96"), ("10 ÷ 2 + 3 × 4", "17"), ("(6 − 10)^2", "16"),
-        ("sqrt(81)", "9"), ("3² + 2³", "17"), ("0.1 + 0.2", "0.3"), ("7 x 8", "56")
+        ("sqrt(81)", "9"), ("3² + 2³", "17"), ("0.1 + 0.2", "0.3"), ("7 x 8", "56"),
+        ("-2^2", "-4"), ("2^3^2", "512"), ("2^-2", "0.25"), ("sqrt(9)^2", "9"), ("2^sqrt(9)", "8")
     ])
     func evaluatesHorizontalArithmetic(expression: String, answer: String) {
         #expect(MathCalculation.result(for: expression) == answer)
@@ -31,25 +32,41 @@ struct MathNotesTests {
         let otherRow = line([(25, 75), (41, 75)])
         let equals = [line([(60, 30), (75, 30)]), line([(61, 35), (74, 35)])]
         let strokes = [otherRow] + seven + plus + [one] + equals
-        let row = try #require(MathInkRow.endingInEquals(strokes))
+        let row = try #require(MathInkRow.recentEquation(strokes))
         #expect(row.expression.map(\.id) == (seven + plus + [one]).map(\.id))
         #expect(row.hasEquals)
-        #expect(MathInkRow.endingInEquals(seven + [one] + plus) == nil)
+        #expect(MathInkRow.recentEquation(seven + [one] + plus) == nil)
         #expect(row.isPresent(in: strokes))
         #expect(!row.isPresent(in: Array(strokes.dropLast())))
     }
 
-    @Test func answerFitsBesideTheExpressionOrBelowIt() throws {
+    @Test func keepsTheRightHandSideSeparateForRecognition() throws {
+        let left = [line([(20, 25), (30, 42)])]
+        let equals = [line([(43, 31), (58, 31)]), line([(43, 36), (58, 36)])]
+        let right = [line([(70, 23), (82, 43)]), line([(82, 24), (70, 42)])]
+        let marks = left + equals + right
+        let equation = try #require(MathInkRow.recentEquation(marks))
+        #expect(equation.expression.map(\.id) == left.map(\.id))
+        #expect(equation.rightSide.map(\.id) == right.map(\.id))
+        #expect(MathInkRow.recentEquation(marks + [line([(75, 80), (88, 101)])]) == nil)
+    }
+
+    @Test func answersAndGraphsArePlacedAsPersistedInk() throws {
         let marks = [line([(540, 100), (558, 120)]), line([(562, 100), (572, 120)])]
         let row = try #require(MathInkRow.selection(marks))
-        var leaf = Leaf()
-        let right = try #require(leaf.mathAnswer("8", for: row, afterEquals: true))
-        #expect(right.origin.x > row.bounds.maxX)
-        #expect(right.text == "8")
-        leaf.setText(right)
-        let below = try #require(leaf.mathAnswer("8", for: row, afterEquals: false))
-        #expect(below.origin.y > row.bounds.maxY)
-        #expect(below.text == "= 8")
+        var leaf = Leaf(ink: marks)
+        let right = try #require(leaf.mathAnswer("8", for: row, beside: true))
+        #expect(MathInkRow.bounds(of: right).minX > row.bounds.maxX)
+        leaf.ink?.append(contentsOf: right)
+        let below = try #require(leaf.mathAnswer("= 8", for: row, beside: true))
+        #expect(MathInkRow.bounds(of: below).minY > row.bounds.maxY)
+        let function = try #require(PageMath("y = x²")?.graph)
+        let graph = try #require(leaf.mathGraph(MathPlot(function: function), for: row))
+        leaf.ink?.append(contentsOf: graph)
+        let reopenedLeaf = try JSONDecoder().decode(Leaf.self, from: JSONEncoder().encode(leaf))
+        #expect(reopenedLeaf.allText.isEmpty)
+        #expect(reopenedLeaf.ink?.filter { $0.generatedMath == true }.count == right.count + graph.count)
+        #expect(graph.contains { $0.pigment == .ocean && $0.points.count > 10 })
     }
 
     private func line(_ coordinates: [(CGFloat, CGFloat)]) -> Mark {

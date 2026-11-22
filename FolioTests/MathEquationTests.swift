@@ -7,7 +7,9 @@ struct MathEquationTests {
         ("x² = 9", "x = -3, 3"),
         ("(x - 3)^2 = 0", "x = 3"),
         ("x / 2 = sqrt(9)", "x = 6"),
-        ("x = 0", "x = 0")
+        ("x = 0", "x = 0"),
+        ("-x^2 = -4", "x = -2, 2"),
+        ("(x+1)^2 = 4", "x = -3, 1")
     ])
     func solvesLinearAndQuadraticEquations(input: String, answer: String) {
         #expect(PageMath(input)?.answer == answer)

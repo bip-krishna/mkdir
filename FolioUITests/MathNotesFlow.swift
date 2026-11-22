@@ -4,7 +4,70 @@ import XCTest
 
 @MainActor
 final class MathNotesFlow: XCTestCase {
-    func testWrittenEqualsOffersAnInlineResultAndSavesIt() throws {
+    func testWrittenEqualsOffersAnInlineResultAndSavesItAsInk() throws {
+        let (app, paper) = try notebook()
+        // 7 + 7 =. Every stroke goes through the same canvas as handwriting.
+        line(on: paper, 0.240, 0.31, 0.270, 0.31)
+        line(on: paper, 0.270, 0.31, 0.248, 0.352)
+        line(on: paper, 0.292, 0.332, 0.319, 0.332)
+        line(on: paper, 0.306, 0.322, 0.306, 0.342)
+        line(on: paper, 0.341, 0.31, 0.372, 0.31)
+        line(on: paper, 0.372, 0.31, 0.349, 0.352)
+        equals(on: paper, x: 0.396)
+
+        let suggestion = app.buttons["insertHandwrittenMath"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 12))
+        let needsReview = suggestion.label == "Review math"
+        if !needsReview { XCTAssertEqual(suggestion.label, "Insert result 14") }
+        suggestion.tap()
+        if needsReview {
+            let answer = app.staticTexts["mathAnswer"]
+            XCTAssertTrue(answer.waitForExistence(timeout: 5))
+            XCTAssertEqual(answer.label, "= 14")
+            app.buttons["insertMathResult"].tap()
+        }
+        XCTAssertFalse(suggestion.exists)
+        capture("Handwritten answer", app: app)
+
+        reopen(app)
+        lasso(on: app, x: 0.452, y: 0.334)
+        XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
+    }
+
+    func testWrittenEquationOffersPlotAndAddsItToPage() throws {
+        let (app, paper) = try notebook()
+        // y = x. The last stroke arrives after both strokes of the equals sign.
+        line(on: paper, 0.241, 0.314, 0.260, 0.337)
+        line(on: paper, 0.277, 0.314, 0.246, 0.361)
+        equals(on: paper, x: 0.298)
+        line(on: paper, 0.355, 0.318, 0.385, 0.349)
+        line(on: paper, 0.384, 0.318, 0.355, 0.349)
+
+        let plot = app.buttons["plotHandwrittenMath"]
+        let review = app.buttons["insertHandwrittenMath"]
+        let action = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["plotHandwrittenMath", "insertHandwrittenMath"])).firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 12))
+        capture("Plot suggestion", app: app)
+        if plot.exists {
+            plot.tap()
+        } else {
+            XCTAssertEqual(review.label, "Review math")
+            review.tap()
+            let expression = app.staticTexts["mathPlotExpression"]
+            XCTAssertTrue(expression.waitForExistence(timeout: 5))
+            XCTAssertEqual(expression.label, "y = x")
+            app.buttons["insertMathPlot"].tap()
+        }
+        XCTAssertFalse(plot.exists)
+        capture("Graph on the notebook page", app: app)
+
+        reopen(app)
+        // The center of both axes is 102 page points from the graph origin.
+        lasso(on: app, x: 0.424, y: 0.515)
+        XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
+    }
+
+    private func notebook() throws -> (XCUIApplication, XCUIElement) {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -19,45 +82,39 @@ final class MathNotesFlow: XCTestCase {
         app.buttons["Create"].tap()
         let paper = app.descendants(matching: .any)["pageCanvas"].firstMatch
         XCTAssertTrue(paper.waitForExistence(timeout: 8))
+        return (app, paper)
+    }
 
-        func line(_ x: CGFloat, _ y: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
-            let start = paper.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
-            let end = paper.coordinate(withNormalizedOffset: CGVector(dx: x2, dy: y2))
-            start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        }
-        // 7 + 7 =. Every stroke goes through the same canvas as handwriting.
-        line(0.240, 0.31, 0.270, 0.31)
-        line(0.270, 0.31, 0.248, 0.352)
-        line(0.292, 0.332, 0.319, 0.332)
-        line(0.306, 0.322, 0.306, 0.342)
-        line(0.341, 0.31, 0.372, 0.31)
-        line(0.372, 0.31, 0.349, 0.352)
-        line(0.396, 0.327, 0.425, 0.327)
-        line(0.397, 0.337, 0.425, 0.337)
-
-        let suggestion = app.buttons["insertHandwrittenMath"]
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 12))
-        let needsReview = suggestion.label == "Review math"
-        if !needsReview { XCTAssertEqual(suggestion.label, "Insert result 14") }
-        let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = "Handwritten math suggestion"
-        capture.lifetime = .keepAlways
-        add(capture)
-        suggestion.tap()
-        if needsReview {
-            let answer = app.staticTexts["mathAnswer"]
-            XCTAssertTrue(answer.waitForExistence(timeout: 5))
-            XCTAssertEqual(answer.label, "= 14")
-            app.buttons["insertMathResult"].tap()
-        }
-        XCTAssertFalse(suggestion.exists)
+    private func reopen(_ app: XCUIApplication) {
         app.buttons["Notebooks"].tap()
         let notebook = app.descendants(matching: .any)["book-Math practice"].firstMatch
         XCTAssertTrue(notebook.waitForExistence(timeout: 6))
         notebook.tap()
-        app.buttons["Text"].tap()
-        app.placeText(x: 0.450, y: 0.334)
-        XCTAssertEqual(app.textViews["inlineText"].value as? String, "14")
+    }
+
+    private func lasso(on app: XCUIApplication, x: CGFloat, y: CGFloat) {
+        app.buttons["Lasso"].tap()
+        let surface = app.descendants(matching: .any)["lassoCanvas"].firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        surface.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    }
+
+    private func capture(_ name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func line(on paper: XCUIElement, _ x: CGFloat, _ y: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
+        let start = paper.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        let end = paper.coordinate(withNormalizedOffset: CGVector(dx: x2, dy: y2))
+        start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    private func equals(on paper: XCUIElement, x: CGFloat) {
+        line(on: paper, x, 0.327, x + 0.029, 0.327)
+        line(on: paper, x + 0.001, 0.337, x + 0.029, 0.337)
     }
 }
 #endif

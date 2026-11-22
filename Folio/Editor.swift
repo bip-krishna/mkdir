@@ -442,8 +442,8 @@ struct Editor: View {
         .clipped()
         .overlay(alignment: .topLeading) {
             if let prompt = mathSuggestion, prompt.pageID == leaf.id,
-               let answer = MathCalculation.result(for: prompt.input) {
-                mathChip(prompt, answer: answer, size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
+               let math = PageMath(prompt.input) {
+                mathChip(prompt, math: math, size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
             }
         }
         .background {
@@ -553,7 +553,7 @@ struct Editor: View {
     private func considerMath(on leaf: Leaf) {
         cancelMath()
         guard automaticMath, tool == .pen, let marks = leaf.ink,
-              let row = MathInkRow.endingInEquals(marks) else { return }
+              let row = MathInkRow.recentEquation(marks) else { return }
         readMath(row, pageID: leaf.id, reviewing: false)
     }
 
@@ -571,33 +571,55 @@ struct Editor: View {
 
     private func readMath(_ row: MathInkRow, pageID: UUID, reviewing: Bool) {
         mathWork = Task {
-            let reading = await MathHandwriting.read(row.expression)
+            if !reviewing && !row.rightSide.isEmpty {
+                try? await Task.sleep(for: .milliseconds(520))
+                guard !Task.isCancelled else { return }
+            }
+            let reading = await MathHandwriting.read(row)
             guard !Task.isCancelled else { return }
             solvingSelection = false
             guard let index = sheetIndex(id: pageID),
                   row.isPresent(in: sheet(at: index).ink ?? []) else { return }
             let prompt = MathPrompt(pageID: pageID, row: row, input: reading.input, needsReview: reading.needsReview)
             if reviewing { mathReview = prompt }
-            else if MathCalculation.result(for: reading.input) != nil { mathSuggestion = prompt }
+            else if PageMath(reading.input) != nil { mathSuggestion = prompt }
         }
     }
 
-    private func mathChip(_ prompt: MathPrompt, answer: String, size: CGSize, scale: CGFloat) -> some View {
+    private func mathChip(_ prompt: MathPrompt, math: PageMath, size: CGSize, scale: CGFloat) -> some View {
         let edge = prompt.row.bounds.maxX * scale
-        let fitsRight = edge + 185 < size.width
+        let fitsRight = edge + 232 < size.width
         return HStack(spacing: 9) {
-            Button {
-                if prompt.needsReview || !insertMath(prompt.input, for: prompt) { mathReview = prompt }
-            } label: {
-                Label(prompt.needsReview ? "Review math" : prompt.preview(answer: answer), systemImage: "equal.circle")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(maxWidth: 126)
-            }
-            .accessibilityLabel(prompt.needsReview ? "Review math" : "Insert result \(answer)")
-            .accessibilityHint("Read as \(prompt.input)")
-            .accessibilityIdentifier("insertHandwrittenMath")
-            if !prompt.needsReview {
+            if prompt.needsReview {
+                Button { mathReview = prompt } label: {
+                    Label("Review math", systemImage: "equal.circle")
+                }
+                .accessibilityHint("Read as \(prompt.input)")
+                .accessibilityIdentifier("insertHandwrittenMath")
+            } else {
+                if let answer = math.answer, !prompt.answerInserted {
+                    Button {
+                        if !insertMath(.answer(input: prompt.input), for: prompt) { mathReview = prompt }
+                    } label: {
+                        Label(math.isEquation ? answer : prompt.preview(answer: answer), systemImage: "equal.circle")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: 123)
+                    }
+                    .accessibilityLabel("Insert result \(answer)")
+                    .accessibilityHint("Read as \(prompt.input)")
+                    .accessibilityIdentifier("insertHandwrittenMath")
+                }
+                if let graph = math.graph, !prompt.graphInserted {
+                    Button {
+                        if !insertMath(.plot(MathPlot(function: graph)), for: prompt) { mathReview = prompt }
+                    } label: {
+                        Label("Plot", systemImage: "chart.xyaxis.line")
+                    }
+                    .accessibilityLabel("Plot equation on page")
+                    .accessibilityHint("Read as \(prompt.input)")
+                    .accessibilityIdentifier("plotHandwrittenMath")
+                }
                 Button {
                     mathReview = prompt
                 } label: {
@@ -605,6 +627,7 @@ struct Editor: View {
                         .padding(.horizontal, 5)
                 }
                 .accessibilityLabel("Review recognized expression")
+                .accessibilityIdentifier("reviewHandwrittenMath")
             }
         }
         .buttonStyle(.plain)
@@ -615,19 +638,39 @@ struct Editor: View {
         .background(FolioStyle.mint, in: Capsule())
         .overlay { Capsule().strokeBorder(FolioStyle.ink.opacity(0.35)) }
         .fixedSize()
-        .offset(x: fitsRight ? edge + 8 : max(4, min(prompt.row.bounds.minX * scale, size.width - 185)),
+        .offset(x: fitsRight ? edge + 8 : max(4, min(prompt.row.bounds.minX * scale, size.width - 232)),
                 y: max(4, min(size.height - 44, (fitsRight ? prompt.row.bounds.midY * scale - 20 : prompt.row.bounds.maxY * scale + 5))))
     }
 
-    private func insertMath(_ expression: String, for prompt: MathPrompt) -> Bool {
-        guard let result = MathCalculation.result(for: expression), let index = sheetIndex(id: prompt.pageID) else { return false }
+    private func insertMath(_ action: MathInsertion, for prompt: MathPrompt) -> Bool {
+        guard let index = sheetIndex(id: prompt.pageID) else { return false }
         var leaf = sheet(at: index)
-        guard prompt.row.isPresent(in: leaf.ink ?? []),
-              let block = leaf.mathAnswer(result, for: prompt.row, afterEquals: prompt.appearsAfterEquals)
-        else { return false }
-        leaf.setText(block)
+        guard prompt.row.isPresent(in: leaf.ink ?? []) else { return false }
+        let marks: [Mark]?
+        switch action {
+        case .answer(let input):
+            guard let math = PageMath(input), let answer = math.answer else { return false }
+            let followsEquals = prompt.endsInEquals
+            let text = math.isEquation || followsEquals ? answer : "= " + answer
+            marks = leaf.mathAnswer(text, for: prompt.row, beside: !math.isEquation)
+        case .plot(let plot):
+            marks = leaf.mathGraph(plot, for: prompt.row)
+        }
+        guard let marks else { return false }
+        leaf.ink = (leaf.ink ?? []) + marks
         commit(leaf, at: index)
         clearSelection()
+        if var remaining = mathSuggestion, remaining.id == prompt.id,
+           !remaining.needsReview, let math = PageMath(prompt.input) {
+            switch action {
+            case .answer: remaining.answerInserted = true
+            case .plot: remaining.graphInserted = true
+            }
+            if (math.answer != nil && !remaining.answerInserted) || (math.graph != nil && !remaining.graphInserted) {
+                mathSuggestion = remaining
+                return true
+            }
+        }
         cancelMath()
         return true
     }

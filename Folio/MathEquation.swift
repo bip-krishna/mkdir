@@ -60,7 +60,8 @@ struct MathFunction {
     var dependsOnX: Bool { expression.symbols.contains(.variable("x")) }
 
     init?(expression: String, title: String, usesResidual: Bool) {
-        let parsed = NumericExpression.parse(expression, usingCache: false)
+        guard let conventional = MathCalculation.expandingPowers(expression) else { return nil }
+        let parsed = NumericExpression.parse(conventional, usingCache: false)
         guard parsed.error == nil, parsed.symbols.allSatisfy(Self.isSupported) else { return nil }
         self.expression = parsed
         self.title = title
@@ -70,10 +71,7 @@ struct MathFunction {
     func samples(in range: ClosedRange<Double>) -> [[CGPoint]] {
         let step = (range.upperBound - range.lowerBound) / 240
         var x = range.lowerBound
-        let function = NumericExpression(expression, symbols: [
-            .variable("x"): { _ in x },
-            .infix("^"): { pow($0[0], $0[1]) }
-        ])
+        let function = NumericExpression(expression, symbols: [.variable("x"): { _ in x }])
         var segments = [[CGPoint]]()
         var segment = [CGPoint]()
         for column in 0...240 {
@@ -97,7 +95,7 @@ struct MathFunction {
     private static func isSupported(_ symbol: NumericExpression.Symbol) -> Bool {
         switch symbol {
         case .variable(let name): ["x", "pi"].contains(name)
-        case .infix(let name): ["+", "-", "*", "/", "^"].contains(name)
+        case .infix(let name): ["+", "-", "*", "/"].contains(name)
         case .prefix(let name): ["+", "-"].contains(name)
         case .function(let name, let arity):
             (["sqrt", "abs", "sin", "cos", "tan", "log", "log10", "exp"].contains(name) && arity == .exactly(1)) ||
@@ -125,7 +123,6 @@ private struct Quadratic {
                 guard rhs.a == 0, rhs.b == 0, rhs.c != 0 else { throw Unsupported.expression }
                 return lhs.scaled(by: 1 / rhs.c)
             },
-            .infix("^"): combine(power),
             .function("pow", arity: .exactly(2)): combine(power),
             .function("sqrt", arity: .exactly(1)): constant(sqrt),
             .function("abs", arity: .exactly(1)): constant(abs),

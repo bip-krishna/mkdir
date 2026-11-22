@@ -22,9 +22,8 @@ enum MathCalculation {
                 names.contains(where: { ["sqrt", "pow", "abs"].contains($0) })
         else { return nil }
 
-        let calculation = NumericExpression(expression, symbols: [
-            .infix("^"): { pow($0[0], $0[1]) }
-        ])
+        guard let conventional = expandingPowers(expression) else { return nil }
+        let calculation = NumericExpression(NumericExpression.parse(conventional, usingCache: false))
         guard let number = try? calculation.evaluate(), number.isFinite else { return nil }
         return format(number)
     }
@@ -47,5 +46,66 @@ enum MathCalculation {
 
     static func isAllowed(_ expression: String) -> Bool {
         expression.range(of: #"^[0-9a-z.,+*/^() -]+\z"#, options: .regularExpression) != nil
+    }
+
+    // Expression follows Swift-style prefix precedence. Convert powers to the
+    // library's function calls so math notation keeps its usual precedence.
+    static func expandingPowers(_ expression: String) -> String? {
+        var characters = Array(expression)
+        while let power = characters.lastIndex(of: "^") {
+            let before = skippingSpaces(in: characters, from: power - 1, step: -1)
+            var after = skippingSpaces(in: characters, from: power + 1, step: 1)
+            let start = after
+            while characters.indices.contains(after), characters[after] == "-" || characters[after] == "+" {
+                after = skippingSpaces(in: characters, from: after + 1, step: 1)
+            }
+            guard let base = operand(in: characters, starting: before, step: -1),
+                  let exponent = operand(in: characters, starting: after, step: 1)
+            else { return nil }
+            let lhs = String(characters[base])
+            let rhs = String(characters[start..<exponent.upperBound])
+            characters.replaceSubrange(base.lowerBound..<exponent.upperBound, with: "pow(\(lhs),\(rhs))")
+        }
+        return String(characters)
+    }
+
+    private static func skippingSpaces(in characters: [Character], from start: Int, step: Int) -> Int {
+        var cursor = start
+        while characters.indices.contains(cursor), characters[cursor].isWhitespace { cursor += step }
+        return cursor
+    }
+
+    private static func operand(in characters: [Character], starting at: Int, step: Int) -> Range<Int>? {
+        let opening: Character = step == 1 ? "(" : ")"
+        let closing: Character = step == 1 ? ")" : "("
+        let index = characters.indices
+        func bare(_ character: Character) -> Bool { character.isLetter || character.isNumber || character == "." }
+        guard index.contains(at) else { return nil }
+        var cursor = at
+        if bare(characters[cursor]) {
+            repeat { cursor += step } while index.contains(cursor) && bare(characters[cursor])
+            let following = skippingSpaces(in: characters, from: cursor, step: step)
+            if step == 1, characters[at].isLetter, index.contains(following), characters[following] == opening {
+                guard let end = operand(in: characters, starting: following, step: step) else { return nil }
+                return at..<end.upperBound
+            }
+            return step == 1 ? at..<cursor : (cursor + 1)..<(at + 1)
+        }
+        guard characters[cursor] == opening else { return nil }
+        var depth = 1
+        cursor += step
+        while index.contains(cursor), depth > 0 {
+            if characters[cursor] == opening { depth += 1 }
+            if characters[cursor] == closing { depth -= 1 }
+            cursor += step
+        }
+        guard depth == 0 else { return nil }
+        if step == 1 { return at..<cursor }
+        let nameEnd = skippingSpaces(in: characters, from: cursor, step: step)
+        if index.contains(nameEnd), characters[nameEnd].isLetter,
+           let name = operand(in: characters, starting: nameEnd, step: step) {
+            cursor = name.lowerBound - 1
+        }
+        return (cursor + 1)..<(at + 1)
     }
 }

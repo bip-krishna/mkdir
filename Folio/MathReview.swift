@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct MathPrompt: Identifiable {
@@ -6,9 +7,12 @@ struct MathPrompt: Identifiable {
     let row: MathInkRow
     let input: String
     let needsReview: Bool
+    var answerInserted = false
+    var graphInserted = false
 
-    var appearsAfterEquals: Bool {
-        row.hasEquals || input.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("=")
+    var endsInEquals: Bool {
+        (row.hasEquals && row.rightSide.isEmpty) ||
+            input.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("=")
     }
 
     func preview(answer: String) -> String {
@@ -18,75 +22,128 @@ struct MathPrompt: Identifiable {
     }
 }
 
+enum MathInsertion {
+    case answer(input: String)
+    case plot(MathPlot)
+}
+
 struct MathReview: View {
-    let insert: (String) -> Bool
+    let insert: (MathInsertion) -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var expression: String
+    @State private var limit = 10.0
     @State private var noRoom = false
 
-    init(input: String, insert: @escaping (String) -> Bool) {
+    init(input: String, insert: @escaping (MathInsertion) -> Bool) {
         _expression = State(initialValue: input)
         self.insert = insert
     }
 
     var body: some View {
-        let answer = MathCalculation.result(for: expression)
+        let math = PageMath(expression)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Solve math").font(FolioStyle.display(25)).accessibilityAddTraits(.isHeader)
+                Text("Solve or plot").font(FolioStyle.display(25)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Cancel") { dismiss() }.accessibilityIdentifier("cancelMath")
             }
-            TextField("Expression", text: $expression, prompt: Text("12 × 8"))
+            TextField("Expression", text: $expression, prompt: Text("2x + 3 = 11 or y = x²"))
                 .font(.system(.title3, design: .monospaced))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("mathExpression")
-            if let answer {
-                Text("= " + answer).font(.system(.title2, design: .monospaced).weight(.semibold))
-                    .accessibilityIdentifier("mathAnswer")
-            } else {
-                Text("Enter a calculation such as 12 × 8 or sqrt(81).")
-                    .font(.subheadline).foregroundStyle(FolioStyle.muted)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let answer = math?.answer {
+                        Text(math?.isEquation == true ? answer : "= " + answer)
+                            .font(.system(.title2, design: .monospaced).weight(.semibold))
+                            .accessibilityIdentifier("mathAnswer")
+                        Button("Write answer on page", systemImage: "pencil.line") {
+                            finish(.answer(input: expression))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("insertMathResult")
+                    }
+                    if let message = math?.message {
+                        Text(message).font(.subheadline).foregroundStyle(FolioStyle.muted)
+                    }
+                    if let function = math?.graph {
+                        plotControls(MathPlot(function: function, limit: limit))
+                    }
+                    if math == nil {
+                        Text("Try \(Text("12 × 8").monospaced()), \(Text("2x + 3 = 11").monospaced()), or \(Text("y = x²").monospaced()).")
+                            .font(.subheadline).foregroundStyle(FolioStyle.muted)
+                    }
+                    if noRoom {
+                        Text("There isn’t enough open space near this equation.")
+                            .font(.subheadline).foregroundStyle(FolioStyle.accent)
+                            .accessibilityIdentifier("mathPlacementError")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if noRoom {
-                Text("There isn’t room beside this selection. Move it or try another spot.")
-                    .font(.subheadline).foregroundStyle(FolioStyle.accent)
-            }
-            Button("Insert result on page") {
-                if insert(expression) { dismiss() } else { noRoom = true }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(answer == nil)
-            .accessibilityIdentifier("insertMathResult")
+            .defaultScrollAnchor(.top)
         }
         .foregroundStyle(FolioStyle.ink)
         .padding(20)
-        .frame(maxWidth: 430)
+        .frame(maxWidth: 470, maxHeight: 545)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 390)
+        #endif
         .background(FolioStyle.sheet)
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         .onChange(of: expression) { _, _ in noRoom = false }
     }
-}
 
-extension Leaf {
-    func mathAnswer(_ answer: String, for row: MathInkRow, afterEquals: Bool) -> PageText? {
-        let text = afterEquals ? answer : "= " + answer
-        let right = CGPoint(x: row.bounds.maxX + 8, y: max(3, row.bounds.midY - 10))
-        let below = CGPoint(x: max(4, row.bounds.minX), y: row.bounds.maxY + 7)
-        let source = Set(row.source.map(\.id))
-        let otherInk = (ink ?? []).filter { !source.contains($0.id) }
-            .map { MathInkRow.bounds(of: [$0]).insetBy(dx: -2, dy: -2) }
-        let otherText = allText.map { occupiedArea(for: $0) }
-        for origin in [right, below] {
-            let block = PageText(origin: origin, text: text)
-            let area = textArea(for: block)
-            guard area.height >= 24,
-                  Paper.fits(text, in: CGRect(x: 0, y: 0, width: area.width, height: 24)) else { continue }
-            let resultBounds = occupiedArea(for: block)
-            if !(otherText + otherInk).contains(where: { $0.intersects(resultBounds) }) { return block }
+    private func plotControls(_ plot: MathPlot) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(plot.function.title).font(.system(.subheadline, design: .monospaced))
+                .accessibilityIdentifier("mathPlotExpression")
+            if plot.function.usesResidual {
+                Text("A solution is an x-intercept.").font(.caption).foregroundStyle(FolioStyle.muted)
+            }
+            Picker("Axis range", selection: $limit) {
+                Text("±5").tag(5.0)
+                Text("±10").tag(10.0)
+                Text("±20").tag(20.0)
+            }
+            .pickerStyle(.segmented)
+            if plot.segments.isEmpty {
+                Text("No part of this curve is visible in the selected range.").font(.caption)
+            } else {
+                Chart {
+                    RuleMark(x: .value("x", 0)).foregroundStyle(FolioStyle.muted.opacity(0.55))
+                    RuleMark(y: .value("y", 0)).foregroundStyle(FolioStyle.muted.opacity(0.55))
+                    ForEach(plot.segments.indices, id: \.self) { series in
+                        ForEach(plot.segments[series], id: \.x) { point in
+                            graphPoint(point, segment: series)
+                        }
+                    }
+                }
+                .chartXScale(domain: -plot.limit...plot.limit)
+                .chartYScale(domain: -plot.limit...plot.limit)
+                .frame(height: 185)
+                .accessibilityLabel("Graph of \(plot.function.title)")
+            }
+            Button("Plot on page", systemImage: "chart.xyaxis.line") { finish(.plot(plot)) }
+                .buttonStyle(.bordered)
+                .disabled(plot.segments.isEmpty)
+                .accessibilityIdentifier("insertMathPlot")
         }
-        return nil
+        .onChange(of: limit) { _, _ in noRoom = false }
+    }
+
+    private func graphPoint(_ point: CGPoint, segment: Int) -> some ChartContent {
+        let horizontal = PlottableValue.value("x", Double(point.x))
+        let vertical = PlottableValue.value("y", Double(point.y))
+        let series = PlottableValue.value("Segment", String(segment))
+        return LineMark(x: horizontal, y: vertical, series: series)
+            .foregroundStyle(Color(cgColor: Pigment.ocean.color))
+            .lineStyle(StrokeStyle(lineWidth: 2.4, lineCap: .round))
+    }
+
+    private func finish(_ action: MathInsertion) {
+        if insert(action) { dismiss() } else { noRoom = true }
     }
 }

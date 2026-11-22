@@ -1,0 +1,147 @@
+import CoreGraphics
+import Foundation
+
+struct MathPlot {
+    let function: MathFunction
+    let limit: Double
+    let segments: [[CGPoint]]
+
+    init(function: MathFunction, limit: Double = 10) {
+        self.function = function
+        self.limit = limit
+        segments = function.samples(in: -limit...limit)
+    }
+}
+
+extension Leaf {
+    func mathAnswer(_ text: String, for row: MathInkRow, beside: Bool) -> [Mark]? {
+        let height = max(12, min(33, row.bounds.height * 0.76))
+        let width = max(1.3, min(3.6, row.source.first?.width ?? 2.5))
+        let pigment = row.source.first?.pigment ?? .graphite
+        let strokes = MathLettering.strokes(text, height: height, width: width, pigment: pigment)
+        guard !strokes.isEmpty else { return nil }
+        let right = CGPoint(x: row.bounds.maxX + 8, y: row.bounds.midY - height / 2)
+        let below = CGPoint(x: row.bounds.minX, y: row.bounds.maxY + 8)
+        return placeMath(strokes, origins: beside ? [right, below] : [below], obstacles: mathObstacles)
+    }
+
+    func mathGraph(_ plot: MathPlot, for row: MathInkRow) -> [Mark]? {
+        guard !plot.segments.isEmpty else { return nil }
+        let side = min(204, min(size.width, size.height) - 36)
+        guard side >= 80 else { return nil }
+        let marks = plot.strokes(side: side, dark: stock == .midnight && pdfPage == nil)
+        let obstacles = mathObstacles
+        let preferred = CGPoint(x: max(15, min(row.bounds.minX + 10, size.width - side - 18)),
+                                y: row.bounds.maxY + 20)
+        let right = CGPoint(x: row.bounds.maxX + 18, y: max(18, row.bounds.midY - side / 2))
+        let left = CGPoint(x: row.bounds.minX - side - 24, y: right.y)
+        let above = CGPoint(x: preferred.x, y: row.bounds.minY - side - 20)
+        let rows = stride(from: CGFloat(18), to: size.height - side, by: 28)
+            .sorted { abs($0 - preferred.y) < abs($1 - preferred.y) }
+        let offsets = [preferred, right, left, above] + rows.flatMap { top in
+            stride(from: CGFloat(20), to: size.width - side, by: 28).map { CGPoint(x: $0, y: top) }
+        }
+        return placeMath(marks, origins: offsets, obstacles: obstacles)
+    }
+
+    private var mathObstacles: [CGRect] {
+        (ink ?? []).compactMap { mark in
+            let bounds = MathInkRow.bounds(of: [mark])
+            return bounds.isNull ? nil : bounds.insetBy(dx: -mark.width / 2, dy: -mark.width / 2)
+        } + allText.map { occupiedArea(for: $0) }
+    }
+
+    private func placeMath(_ strokes: [Mark], origins: [CGPoint], obstacles: [CGRect]) -> [Mark]? {
+        let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -3, dy: -3)
+        let page = CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4)
+        for origin in origins {
+            let adjusted = CGPoint(x: max(5 - bounds.minX, min(origin.x, page.maxX - bounds.maxX)),
+                                   y: max(5 - bounds.minY, origin.y))
+            let block = bounds.offsetBy(dx: adjusted.x, dy: adjusted.y)
+            if page.contains(block), !obstacles.contains(where: { $0.intersects(block) }) {
+                let offset = CGSize(width: adjusted.x, height: adjusted.y)
+                return strokes.map { $0.translated(by: offset) }
+            }
+        }
+        return nil
+    }
+}
+
+private extension MathPlot {
+    func strokes(side: CGFloat, dark: Bool) -> [Mark] {
+        let axis: Pigment = dark ? .snow : .graphite
+        let curve: Pigment = dark ? .sky : .ocean
+        let middle = side / 2
+        let captionSize: CGFloat = 8
+        func line(_ points: [CGPoint], color: Pigment, width: CGFloat) -> Mark {
+            Mark(points: points, pigment: color, width: width, highlighted: false, generatedMath: true)
+        }
+        func caption(_ text: String, x: CGFloat, y: CGFloat) -> [Mark] {
+            MathLettering.strokes(text, height: captionSize, width: 1.05, pigment: axis)
+                .map { $0.translated(by: CGSize(width: x, height: y)) }
+        }
+        var marks = [
+            line([CGPoint(x: 0, y: middle), CGPoint(x: side, y: middle)], color: axis, width: 1.25),
+            line([CGPoint(x: middle, y: 0), CGPoint(x: middle, y: side)], color: axis, width: 1.25)
+        ]
+        for position in [CGFloat(0), side / 4, side * 3 / 4, side] {
+            marks.append(line([CGPoint(x: position, y: middle - 3), CGPoint(x: position, y: middle + 3)], color: axis, width: 1.25))
+            marks.append(line([CGPoint(x: middle - 3, y: position), CGPoint(x: middle + 3, y: position)], color: axis, width: 1.25))
+        }
+        let number = MathCalculation.format(limit)
+        marks += caption("-" + number, x: 0, y: middle + 7)
+        marks += caption(number, x: side - 14, y: middle + 7)
+        marks += caption(number, x: middle - 16, y: 0)
+        marks += caption("-" + number, x: middle - 19, y: side - 7)
+        marks += caption("x", x: side + 5, y: middle - 4)
+        marks += caption("y", x: middle + 6, y: -5)
+        marks += caption("0", x: middle + 5, y: middle + 7)
+        for segment in segments {
+            let points = segment.map { CGPoint(x: middle * (1 + $0.x / limit),
+                                               y: middle * (1 - $0.y / limit)) }
+            marks.append(line(points, color: curve, width: 2.4))
+        }
+        return marks
+    }
+}
+
+private enum MathLettering {
+    // Centerlines at a 10-unit cap height keep numbers and symbols editable as ink.
+    // Round stroke ends and open shapes use the same renderer as Folio's pen.
+    private static let glyphs: [Character: [[(CGFloat, CGFloat)]]] = [
+        "0": [[(5,0),(2.1,0.7),(0.8,3.1),(0.8,7.6),(2.8,9.8),(5.8,9.4),(7,6.9),(7.2,3),(6.4,1),(5,0)]],
+        "1": [[(1.6,3.1),(3.2,2.1),(4.8,0.2),(4.6,9.9)]],
+        "2": [[(1.1,2.4),(2,0.8),(4.4,0.3),(6.2,1.3),(6.4,3.2),(4.7,5.4),(1.1,9.5),(6.8,9.7)]],
+        "3": [[(1.1,1.2),(3.7,0.3),(5.8,0.9),(6.4,2.5),(5.2,4),(3.6,4.5),(5.5,4.8),(6.6,6.4),(6,8.5),(4.2,9.7),(1.4,9.2)]],
+        "4": [[(5.7,0.6),(0.7,6.3),(7.2,6.5)],[(5.7,0.6),(5.5,9.9)]],
+        "5": [[(6.8,0.3),(1.7,0.6),(1.2,4.5),(3.8,4.1),(6.2,5.3),(6.6,7.2),(5.4,9.2),(3,9.8),(1.1,9)]],
+        "6": [[(6.5,0.9),(4.8,0.4),(2.8,1.5),(1.3,4.5),(1.3,7.8),(2.6,9.6),(5.1,9.7),(6.7,8.2),(6.6,5.9),(4.8,4.6),(1.6,5)]],
+        "7": [[(0.9,0.8),(6.9,0.5),(4.6,4.3),(2.8,9.8)]],
+        "8": [[(4.2,4.7),(1.9,3.3),(1.4,1.7),(2.9,0.4),(5.2,0.3),(6.5,1.4),(6.3,3.1),(4.2,4.7),(1.6,6.2),(1,7.8),(2.3,9.4),(5,9.8),(6.9,8.4),(6.7,6.5),(4.2,4.7)]],
+        "9": [[(6.4,5.4),(4.4,5.8),(2,5.2),(1.2,3.7),(1.4,1.8),(3.1,0.5),(5.3,0.7),(6.6,2.2),(6.6,5.5),(5.1,8.8),(3.2,9.8)]],
+        "x": [[(1.2,4),(6.5,9.7)],[(6.6,3.8),(1,9.4)]],
+        "y": [[(1,4),(2.5,7.3),(4.7,8),(6.4,4)],[(6.4,4),(4.5,9.8),(2.7,12)]],
+        "e": [[(1.2,6.7),(6.6,6.4),(6,4.8),(4.5,4),(2.5,4.4),(1.1,6.2),(1.7,8.7),(4,9.5),(6.5,8.7)]],
+        ".": [[(2.1,9.4),(2.45,9.45)]],
+        ",": [[(3,9.1),(2,11.2)]],
+        "-": [[(1,5.5),(6.5,5.2)]],
+        "+": [[(1,5.3),(7,5.2)],[(4,2.1),(3.9,8.2)]],
+        "=": [[(1,3.9),(7,3.7)],[(1.1,6.8),(7,6.6)]]
+    ]
+
+    static func strokes(_ text: String, height: CGFloat, width: CGFloat, pigment: Pigment) -> [Mark] {
+        let scale = height / 10
+        var cursor: CGFloat = 0
+        var result: [Mark] = []
+        for character in text {
+            if character == " " { cursor += 4 * scale; continue }
+            guard let paths = glyphs[character] else { return [] }
+            result += paths.map { path in
+                let points = path.map { CGPoint(x: cursor + $0.0 * scale, y: $0.1 * scale) }
+                return Mark(points: points, pigment: pigment, width: width, highlighted: false, generatedMath: true)
+            }
+            cursor += (character == "." || character == "," ? 4.5 : 9) * scale
+        }
+        return result
+    }
+}
