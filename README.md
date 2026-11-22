@@ -71,11 +71,12 @@ The pen and highlighter keep independent colors and widths. Tap a swatch or widt
 
 ## Solve and plot math on the page
 
-- In the **Text** tool, type an expression followed by \`=\` to use Apple's keyboard math suggestions on iOS/iPadOS 18 or macOS 15 and later.
-- With the **Pen**, write \`12 × 8 =\`. Tap the answer to write it beside the calculation. Folio uses the original ink color and adds erasable strokes.
-- Write a linear or quadratic equation for \`x\`, such as \`2x + 3 = 11\` or \`x² = 9\`. Tap the solution to write the real roots below the equation. **Plot** graphs the difference between the two sides so its x-intercepts show the solutions.
-- Write a function such as \`y = x²\` or \`y = sin(x)\`, pause, then tap **Plot** to put the graph on the notebook page. Tap the pencil icon to review the equation and preview a different axis range.
-- If the handwriting needs correction, tap **Review math**. You can also circle a calculation with **Lasso → Solve** to edit what Folio read and insert the answer or plot.
+- In the **Text** tool, type an expression followed by `=` to use Apple's keyboard math suggestions on iOS/iPadOS 18 or macOS 15 and later.
+- With the **Pen**, write `12 × 8 =`. Tap the answer to write it beside the calculation. Folio uses the original ink color and adds erasable strokes.
+- Write a linear or quadratic equation with one unknown, such as **3t + 2 = 14** or **θ² = 9**. Tap the solution to write the real roots below the equation. **Plot** shows where the difference between the two sides crosses or touches the horizontal axis.
+- For a function such as **h = 3t²**, **f(t) = sin(t)**, or **distance = 2time**, pause after writing and tap **Plot**. Folio uses your variable names for the axes. Letter case is folded during recognition and calculation.
+- Tap a linked plot or its magnifying glass. Pinch, or use **+** and **−**, to zoom around the origin. **Done** saves the range on the page. **Cancel** keeps the previous range. [Zooming a handwritten graph on iPad](docs/screenshots/ipad-plot-zoom.png)
+- If Folio is uncertain, tap **Review math**. Choose another recognized expression when offered or correct the letters in the field. **Lasso → Solve** also works on existing handwriting.
 
 Once you accept an answer or plot, Folio links it to the source strokes. Erase or rewrite part of the equation with the Pen, then pause. Folio replaces the linked ink and keeps the graph’s axis range. If the new expression is incomplete or ambiguous, the old result clears and **Review math** lets you correct it. The links travel with an editable Folio notebook. An exported PDF shows the current result as ink. [Updated handwritten answer](docs/screenshots/ipad-updated-answer.png) · [Updated graph](docs/screenshots/ipad-updated-graph.png)
 
