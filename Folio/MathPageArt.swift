@@ -14,7 +14,7 @@ struct MathPlot {
 }
 
 extension Leaf {
-    func mathAnswer(_ text: String, for row: MathInkRow, beside: Bool) -> [Mark]? {
+    func mathAnswer(_ text: String, for row: MathInkRow, beside: Bool, previousBounds: CGRect? = nil) -> [Mark]? {
         let height = max(12, min(33, row.bounds.height * 0.76))
         let width = max(1.3, min(3.6, row.source.first?.width ?? 2.5))
         let pigment = row.source.first?.pigment ?? .graphite
@@ -22,10 +22,10 @@ extension Leaf {
         guard !strokes.isEmpty else { return nil }
         let right = CGPoint(x: row.bounds.maxX + 8, y: row.bounds.midY - height / 2)
         let below = CGPoint(x: row.bounds.minX, y: row.bounds.maxY + 8)
-        return placeMath(strokes, origins: beside ? [right, below] : [below], obstacles: mathObstacles)
+        return placeMath(strokes, origins: beside ? [right, below] : [below], obstacles: mathObstacles, previousBounds: previousBounds)
     }
 
-    func mathGraph(_ plot: MathPlot, for row: MathInkRow) -> [Mark]? {
+    func mathGraph(_ plot: MathPlot, for row: MathInkRow, previousBounds: CGRect? = nil) -> [Mark]? {
         guard !plot.segments.isEmpty else { return nil }
         let side = min(204, min(size.width, size.height) - 36)
         guard side >= 80 else { return nil }
@@ -41,7 +41,7 @@ extension Leaf {
         let offsets = [preferred, right, left, above] + rows.flatMap { top in
             stride(from: CGFloat(20), to: size.width - side, by: 28).map { CGPoint(x: $0, y: top) }
         }
-        return placeMath(marks, origins: offsets, obstacles: obstacles)
+        return placeMath(marks, origins: offsets, obstacles: obstacles, previousBounds: previousBounds)
     }
 
     private var mathObstacles: [CGRect] {
@@ -51,10 +51,11 @@ extension Leaf {
         } + allText.map { occupiedArea(for: $0) }
     }
 
-    private func placeMath(_ strokes: [Mark], origins: [CGPoint], obstacles: [CGRect]) -> [Mark]? {
+    private func placeMath(_ strokes: [Mark], origins: [CGPoint], obstacles: [CGRect], previousBounds: CGRect?) -> [Mark]? {
         let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -3, dy: -3)
         let page = CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4)
-        for origin in origins {
+        let previous = previousBounds.map { CGPoint(x: $0.minX - bounds.minX - 3, y: $0.minY - bounds.minY - 3) }
+        for origin in previous.map({ [$0] + origins }) ?? origins {
             let adjusted = CGPoint(x: max(5 - bounds.minX, min(origin.x, page.maxX - bounds.maxX)),
                                    y: max(5 - bounds.minY, origin.y))
             let block = bounds.offsetBy(dx: adjusted.x, dy: adjusted.y)

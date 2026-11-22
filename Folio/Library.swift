@@ -18,6 +18,7 @@ struct Leaf: Identifiable, Codable {
     var textBlocks: [PageText]?
     // Earlier notebooks have no ink layer.
     var ink: [Mark]?
+    var mathLinks: [LiveMathLink]?
     var pdfPage: Int?
     var pdfSize: CGSize?
     var size: CGSize { pdfSize ?? CGSize(width: 612, height: 792) }

@@ -1,0 +1,148 @@
+import Foundation
+
+/// Ink stays ordinary editable page ink. Only accepted outputs get a dependency.
+struct LiveMathLink: Identifiable, Codable, Sendable {
+    var id = UUID()
+    var revision = UUID()
+    var source: Set<UUID>
+    var bounds: CGRect
+    var expression: String
+    var answer: Output?
+    var graph: Output?
+    var plotLimit = 10.0
+    var state: State = .current
+
+    enum State: String, Codable { case current, pending, review }
+
+    struct Output: Codable {
+        var ids: Set<UUID>
+        var bounds: CGRect
+
+        init(_ marks: [Mark]) {
+            ids = Set(marks.map(\.id))
+            bounds = MathInkRow.bounds(of: marks)
+        }
+    }
+
+    init(row: MathInkRow, expression: String) {
+        source = Set(row.source.map(\.id))
+        bounds = row.bounds
+        self.expression = expression
+    }
+
+    func row(in page: Leaf) -> MathInkRow? {
+        MathInkRow.selection((page.ink ?? []).filter { source.contains($0.id) })
+    }
+
+    // Compare the new stroke to the equation, never to its generated answer or graph.
+    func distance(to mark: Mark) -> CGFloat? {
+        let box = MathInkRow.bounds(of: [mark])
+        let height = min(44, max(12, bounds.height))
+        guard box.width <= 200, box.height <= max(50, 1.8 * height),
+              abs(box.midY - bounds.midY) <= max(10, 0.68 * height),
+              box.maxX >= bounds.minX - height, box.minX <= bounds.maxX + height else { return nil }
+        let gap = max(0, bounds.minX - box.maxX, box.minX - bounds.maxX)
+        return gap + abs(bounds.midY - box.midY)
+    }
+}
+
+extension Leaf {
+    func link(for row: MathInkRow) -> LiveMathLink? {
+        let ids = Set(row.source.map(\.id))
+        return mathLinks?.first { $0.source == ids }
+    }
+
+    mutating func saveLink(_ link: LiveMathLink) {
+        var links = mathLinks ?? []
+        if let index = links.firstIndex(where: { $0.id == link.id }) {
+            links[index] = link
+        } else {
+            links.append(link)
+        }
+        mathLinks = links
+    }
+
+    /// Called only for user pen, eraser and lasso edits. A generated refresh never feeds itself.
+    mutating func trackMathEdit(from old: Leaf) {
+        guard var links = mathLinks, !links.isEmpty else { return }
+        let before = Dictionary((old.ink ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let marks = ink ?? []
+        let after = Set(marks.map(\.id))
+        var changed = Set(before.keys).subtracting(after)
+        var additions: [Int: [Mark]] = [:]
+        for mark in marks {
+            if let original = before[mark.id] {
+                if original.points != mark.points { changed.insert(mark.id) }
+            } else if !mark.highlighted && mark.generatedMath != true {
+                let nearest = links.indices.compactMap { index in
+                    links[index].distance(to: mark).map { (index, $0) }
+                }.min { $0.1 < $1.1 }
+                if let nearest { additions[nearest.0, default: []].append(mark) }
+            }
+        }
+        var obsolete = Set<UUID>()
+        for i in links.indices {
+            var link = links[i]
+            // An explicit edit to generated ink makes that output ordinary handwriting.
+            if let output = link.answer, !changed.isDisjoint(with: output.ids) { link.answer = nil }
+            if let output = link.graph, !changed.isDisjoint(with: output.ids) { link.graph = nil }
+            if !changed.isDisjoint(with: link.source) || additions[i] != nil {
+                let retained = link.source.intersection(after)
+                let added = Set((additions[i] ?? []).map(\.id))
+                link.source = retained.union(added)
+                let current = marks.filter { link.source.contains($0.id) }
+                if !current.isEmpty {
+                    let area = MathInkRow.bounds(of: current)
+                    // Preserve the erased glyph's space during a rewrite, including an entire row.
+                    if changed.isDisjoint(with: retained) {
+                        link.bounds = link.bounds.union(area)
+                    } else {
+                        link.bounds = area
+                    }
+                }
+                if let ids = link.answer?.ids { obsolete.formUnion(ids); link.answer?.ids = [] }
+                if let ids = link.graph?.ids { obsolete.formUnion(ids); link.graph?.ids = [] }
+                link.state = link.source.isEmpty ? .review : .pending
+                link.revision = UUID()
+            }
+            links[i] = link
+        }
+        if !obsolete.isEmpty { ink?.removeAll { obsolete.contains($0.id) } }
+        mathLinks = links.filter { $0.answer != nil || $0.graph != nil }
+    }
+
+    /// Both outputs are replaced in a single page write, without altering unrelated ink.
+    mutating func refreshMath(id: UUID, revision: UUID, reading: MathReading) {
+        guard var link = mathLinks?.first(where: { $0.id == id && $0.revision == revision }),
+              let row = link.row(in: self) else { return }
+        let owned = (link.answer?.ids ?? []).union(link.graph?.ids ?? [])
+        ink?.removeAll { owned.contains($0.id) }
+        link.answer?.ids = []
+        link.graph?.ids = []
+        link.expression = reading.input
+        link.state = .review
+        if !reading.needsReview, let math = PageMath(reading.input) {
+            var placed = true
+            if let old = link.answer, let answer = math.answer {
+                let hasEquals = (row.hasEquals && row.rightSide.isEmpty) || reading.input.trimmingCharacters(in: .whitespaces).hasSuffix("=")
+                let text = math.isEquation || hasEquals ? answer : "= " + answer
+                if let marks = mathAnswer(text, for: row, beside: !math.isEquation, previousBounds: old.bounds) {
+                    ink = (ink ?? []) + marks
+                    link.answer = .init(marks)
+                } else { placed = false }
+            }
+            if let old = link.graph, let function = math.graph {
+                let plot = MathPlot(function: function, limit: link.plotLimit)
+                if let marks = mathGraph(plot, for: row, previousBounds: old.bounds) {
+                    ink = (ink ?? []) + marks
+                    link.graph = .init(marks)
+                } else { placed = false }
+            }
+            if placed, !(link.answer?.ids.isEmpty ?? true) || !(link.graph?.ids.isEmpty ?? true) {
+                link.state = .current
+                link.bounds = row.bounds
+            }
+        }
+        saveLink(link)
+    }
+}
