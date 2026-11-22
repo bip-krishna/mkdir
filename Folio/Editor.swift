@@ -15,6 +15,8 @@ struct Editor: View {
     @State private var nib = PenWidth.medium.rawValue
     @State private var zoom: CGFloat = 1
     @State private var draft: Mark?
+    // UIKit can replace this tail as the Pencil moves or sends a force update.
+    @State private var previewTail: [InkSample] = []
     @State private var erasures: Set<UUID> = []
     @State private var undoStack: [Leaf] = []
     @State private var redoStack: [Leaf] = []
@@ -64,7 +66,10 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
-        .onChange(of: tool) { _, _ in endText() }
+        .onChange(of: tool) { _, _ in
+            finish(true)
+            endText()
+        }
     }
 
     private func titleBand(wide: Bool) -> some View {
@@ -219,7 +224,7 @@ struct Editor: View {
             let height = width * page.size.height / page.size.width
             ScrollView([.horizontal, .vertical]) {
                 ZStack {
-                    PagePreview(page: visiblePage, draft: draft, source: page.pdfPage.flatMap { source?.page(at: $0) })
+                    PagePreview(page: visiblePage, draft: displayedDraft, source: page.pdfPage.flatMap { source?.page(at: $0) })
                     if tool == .text {
                         let scale = width / page.size.width
                         ZStack(alignment: .topLeading) {
@@ -236,7 +241,10 @@ struct Editor: View {
                             }
                         }
                     } else if tool != .hand {
-                        InkInput(move: { points in sample(points, scale: page.size.width / width) }, finish: finish)
+                        InkInput(move: { confirmed, predicted in
+                            sample(confirmed, predicted: predicted, scale: page.size.width / width)
+                        }, finish: finish)
+                            .id(tool)
                             .accessibilityElement(children: .ignore)
                             .accessibilityAddTraits(.isImage)
                             .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
@@ -307,23 +315,44 @@ struct Editor: View {
         textIsFull = false
     }
 
-    private func sample(_ locations: [CGPoint], scale: CGFloat) {
-        let points = locations.map { CGPoint(x: $0.x * scale, y: $0.y * scale) }
+    private var displayedDraft: Mark? {
+        guard var preview = draft, !previewTail.isEmpty else { return draft }
+        preview.append(previewTail, scale: 1)
+        return preview
+    }
+
+    private func sample(_ confirmed: [InkSample], predicted: [InkSample], scale: CGFloat) {
         if tool == .erase {
-            for mark in page.ink ?? [] where points.contains(where: { mark.hits($0) }) { erasures.insert(mark.id) }
-        } else {
-            if draft == nil { draft = Mark(points: [], pigment: pigment, width: tool == .highlight ? 16 : nib, highlighted: tool == .highlight) }
-            for p in points where draft?.points.last != p { draft?.points.append(p) }
+            let points = confirmed.map { $0.pagePoint(scale: scale) }
+            for mark in page.ink ?? [] where mark.hits(any: points) {
+                erasures.insert(mark.id)
+            }
+        } else if tool == .pen || tool == .highlight {
+            if draft == nil {
+                let highlighted = tool == .highlight
+                draft = Mark(points: [], pigment: pigment, width: highlighted ? 16 : nib, highlighted: highlighted)
+            }
+            draft?.append(confirmed, scale: scale)
+            previewTail = predicted.map { $0.scaled(by: scale) }
         }
     }
 
     private func finish(_ accepted: Bool) {
-        defer { draft = nil; erasures = [] }
+        defer {
+            draft = nil
+            previewTail = []
+            erasures = []
+        }
         guard accepted else { return }
         var next = page
-        if !erasures.isEmpty { next.ink?.removeAll { erasures.contains($0.id) } }
-        else if let draft { if next.ink == nil { next.ink = [] }; next.ink?.append(draft) }
-        else { return }
+        if !erasures.isEmpty {
+            next.ink?.removeAll { erasures.contains($0.id) }
+        } else if let draft, !draft.points.isEmpty {
+            if next.ink == nil { next.ink = [] }
+            next.ink?.append(draft)
+        } else {
+            return
+        }
         commit(next)
     }
 
@@ -350,6 +379,7 @@ struct Editor: View {
         endText()
         pageIndex = index
         draft = nil
+        previewTail = []
         erasures = []
         undoStack = []
         redoStack = []

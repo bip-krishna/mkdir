@@ -32,17 +32,27 @@ struct Mark: Codable, Identifiable {
     var pigment: Pigment
     var width: CGFloat
     var highlighted: Bool
+    var pressures: [CGFloat]?
 
-    func hits(_ p: CGPoint, tolerance: CGFloat = 8) -> Bool {
-        guard let first = points.first else { return false }
-        let radius = tolerance + width / 2
-        var start = first
-        for end in points {
-            let dx = end.x - start.x, dy = end.y - start.y
-            let square = dx * dx + dy * dy
-            let t = square == 0 ? 0 : min(1, max(0, ((p.x-start.x)*dx + (p.y-start.y)*dy)/square))
-            if hypot(start.x + t*dx - p.x, start.y + t*dy - p.y) <= radius { return true }
-            start = end
+    func hits(_ point: CGPoint, tolerance: CGFloat = 8) -> Bool {
+        hits(any: [point], tolerance: tolerance)
+    }
+
+    func hits(any samples: [CGPoint], tolerance: CGFloat = 8) -> Bool {
+        guard !samples.isEmpty else { return false }
+        for run in inkRuns {
+            guard var start = run.points.first else { continue }
+            let radius = tolerance + run.width / 2
+            for end in run.points {
+                let dx = end.x - start.x, dy = end.y - start.y
+                let lengthSquared = dx * dx + dy * dy
+                for p in samples {
+                    let along = (p.x - start.x) * dx + (p.y - start.y) * dy
+                    let t = lengthSquared == 0 ? 0 : min(1, max(0, along / lengthSquared))
+                    if hypot(start.x + t * dx - p.x, start.y + t * dy - p.y) <= radius { return true }
+                }
+                start = end
+            }
         }
         return false
     }
@@ -71,7 +81,7 @@ enum Paper {
     }
 
     // The renderer uses page points with the origin at the upper-left.
-    static func draw(_ page: Leaf, in ctx: CGContext, draft: Mark? = nil, source: CGPDFPage? = nil) {
+    static func draw(_ page: Leaf, in ctx: CGContext, source: CGPDFPage? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let size = page.size, rect = CGRect(origin: .zero, size: size)
@@ -123,25 +133,26 @@ enum Paper {
             ctx.restoreGState()
         }
         for mark in page.ink ?? [] { draw(mark, in: ctx) }
-        if let draft { draw(draft, in: ctx) }
     }
 
-    private static func draw(_ mark: Mark, in ctx: CGContext) {
-        guard let first = mark.points.first else { return }
+    static func draw(_ mark: Mark, in ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let color = mark.highlighted ? CGColor(srgbRed: 1, green: 0.79, blue: 0.16, alpha: 0.43) : mark.pigment.color
         if mark.highlighted { ctx.setBlendMode(.multiply) }
         ctx.setStrokeColor(color)
         ctx.setFillColor(color)
-        ctx.setLineWidth(mark.width)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        if mark.points.count == 1 {
-            ctx.fillEllipse(in: CGRect(x: first.x-mark.width/2, y: first.y-mark.width/2, width: mark.width, height: mark.width))
-        } else {
-            ctx.addLines(between: mark.points)
-            ctx.strokePath()
+        for run in mark.inkRuns {
+            if run.points.count == 1, let first = run.points.first {
+                ctx.fillEllipse(in: CGRect(x: first.x - run.width / 2, y: first.y - run.width / 2,
+                                           width: run.width, height: run.width))
+            } else {
+                ctx.setLineWidth(run.width)
+                ctx.addLines(between: run.points)
+                ctx.strokePath()
+            }
         }
     }
 }
@@ -150,12 +161,37 @@ struct PagePreview: View {
     let page: Leaf
     var draft: Mark?
     var source: CGPDFPage?
+
+    var body: some View {
+        PrintedPage(page: page, source: source)
+            .overlay {
+                if let draft {
+                    Canvas { canvas, size in
+                        canvas.withCGContext { ctx in
+                            ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
+                            Paper.draw(draft, in: ctx)
+                        }
+                    }
+                    .blendMode(draft.highlighted ? .multiply : .normal)
+                    .allowsHitTesting(false)
+                }
+            }
+            .aspectRatio(page.size, contentMode: .fit)
+    }
+}
+
+// A moving tip invalidates only the transparent ink overlay. Repainting a PDF
+// page and all of its previously saved handwriting can be expensive at 120 Hz.
+private struct PrintedPage: View {
+    let page: Leaf
+    let source: CGPDFPage?
+
     var body: some View {
         Canvas { canvas, size in
             canvas.withCGContext { ctx in
-                ctx.scaleBy(x: size.width/page.size.width, y: size.height/page.size.height)
-                Paper.draw(page, in: ctx, draft: draft, source: source)
+                ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
+                Paper.draw(page, in: ctx, source: source)
             }
-        }.aspectRatio(page.size, contentMode: .fit)
+        }
     }
 }

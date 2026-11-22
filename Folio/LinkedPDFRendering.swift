@@ -61,43 +61,22 @@ enum LinkedPDFRendering {
                     note.font = PageFont(name: "Georgia", size: 17)
                     note.fontColor = .black
                     note.color = .clear
-                    note.border = PDFBorder()
-                    note.border?.lineWidth = 0
+                    let border = PDFBorder()
+                    border.lineWidth = 0
+                    note.border = border
                     note.setValue(page.rotation, forAnnotationKey: PDFAnnotationKey(rawValue: "/Rotate"))
                     page.addAnnotation(note)
                 }
                 for mark in leaf.ink ?? [] {
-                    let points = mark.points.map(point)
-                    guard let first = points.first else { continue }
-                    let path = InkPath()
-                    var bounds = CGRect(origin: first, size: .zero)
-                    for p in points { bounds = bounds.union(CGRect(origin: p, size: .zero)) }
-                    bounds = bounds.insetBy(dx: -mark.width, dy: -mark.width)
-                    let local = points.map { CGPoint(x: $0.x - bounds.minX, y: $0.y - bounds.minY) }
-                    path.move(to: local[0])
-                    var ends = Array(local.dropFirst())
-                    if ends.isEmpty { ends.append(CGPoint(x: local[0].x + 0.01, y: local[0].y)) }
-                    for end in ends {
-                        #if os(macOS)
-                        path.line(to: end)
-                        #else
-                        path.addLine(to: end)
-                        #endif
+                    // PDF InkList permits many paths, but only one border width.
+                    // Group equal widths so even long strokes use few annotations.
+                    let layers = Dictionary(grouping: mark.inkRuns, by: \.width)
+                    let pageScale = hypot(inverse.a, inverse.b)
+                    for (width, runs) in layers.sorted(by: { $0.key < $1.key }) {
+                        let paths = runs.map { $0.points.map(point) }
+                        let lineWidth = width * pageScale
+                        addInk(paths, width: lineWidth, mark: mark, to: page)
                     }
-                    let ink = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
-                    ink.add(path)
-                    ink.border = PDFBorder()
-                    ink.border?.lineWidth = mark.width
-                    if mark.highlighted {
-                        ink.color = InkColor(red: 1, green: 0.79, blue: 0.16, alpha: 0.43)
-                    } else {
-                        #if os(macOS)
-                        ink.color = InkColor(cgColor: mark.pigment.color) ?? .black
-                        #else
-                        ink.color = InkColor(cgColor: mark.pigment.color)
-                        #endif
-                    }
-                    page.addAnnotation(ink)
                 }
             } else {
                 guard index >= originalCount else { throw PDFIssue.invalidPage }
@@ -109,5 +88,44 @@ enum LinkedPDFRendering {
         }
         guard doc.pageCount == book.pages.count, let bytes = doc.dataRepresentation() else { throw PDFIssue.cannotWrite }
         return bytes
+    }
+
+    private static func addInk(_ paths: [[CGPoint]], width: CGFloat, mark: Mark, to page: PDFPage) {
+        var bounds = CGRect.null
+        for path in paths {
+            for point in path { bounds = bounds.union(CGRect(origin: point, size: .zero)) }
+        }
+        guard !bounds.isNull else { return }
+        bounds = bounds.insetBy(dx: -width, dy: -width)
+        let ink = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        for points in paths {
+            guard let first = points.first else { continue }
+            func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY) }
+            let path = InkPath()
+            path.move(to: local(first))
+            func line(to point: CGPoint) {
+                #if os(macOS)
+                path.line(to: local(point))
+                #else
+                path.addLine(to: local(point))
+                #endif
+            }
+            for end in points.dropFirst() { line(to: end) }
+            if points.count == 1 { line(to: CGPoint(x: first.x + 0.01, y: first.y)) }
+            ink.add(path)
+        }
+        let border = PDFBorder()
+        border.lineWidth = width
+        ink.border = border
+        if mark.highlighted {
+            ink.color = InkColor(red: 1, green: 0.79, blue: 0.16, alpha: 0.43)
+        } else {
+            #if os(macOS)
+            ink.color = InkColor(cgColor: mark.pigment.color) ?? .black
+            #else
+            ink.color = InkColor(cgColor: mark.pigment.color)
+            #endif
+        }
+        page.addAnnotation(ink)
     }
 }
