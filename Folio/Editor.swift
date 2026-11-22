@@ -12,7 +12,7 @@ struct Editor: View {
     @State private var pageIndex = 0
     @State private var tool = Tool.pen
     @State private var pigment = Pigment.graphite
-    @State private var nib: CGFloat = 2.5
+    @State private var nib = PenWidth.medium.rawValue
     @State private var zoom: CGFloat = 1
     @State private var draft: Mark?
     @State private var erasures: Set<UUID> = []
@@ -36,8 +36,6 @@ struct Editor: View {
                     }
                     VStack(spacing: 0) {
                         if let link = book.link { LinkedPDFBar(id: book.id, link: link) }
-                        tools(labelled: proxy.size.width >= 850)
-                        if tool == .text { textInstructions }
                         canvas
                             .clipped()
                             .contentShape(Rectangle())
@@ -169,56 +167,6 @@ struct Editor: View {
         .background(FolioStyle.lavender.opacity(0.5))
     }
 
-    private func tools(labelled: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(Tool.allCases, id: \.self) { item in
-                    Button { tool = item } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: item.symbol)
-                                .font(.system(size: 17, weight: .medium, design: .rounded))
-                            if labelled { Text(item.rawValue.capitalized).font(.system(.caption, design: .rounded).weight(.semibold)) }
-                        }
-                        .padding(.horizontal, labelled ? 9 : 0)
-                        .frame(minWidth: 36, minHeight: 34)
-                        .background(tool == item ? item.tabColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay {
-                            if tool == item { RoundedRectangle(cornerRadius: 9).strokeBorder(FolioStyle.ink, lineWidth: 1.2) }
-                        }
-                        .frame(minWidth: 40, minHeight: 40).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(item.rawValue.capitalized)
-                    .accessibilityAddTraits(tool == item ? .isSelected : [])
-                    .help(item.rawValue.capitalized)
-                }
-                Rectangle().fill(FolioStyle.line).frame(width: 1, height: 20).padding(.horizontal, 2)
-                Menu {
-                    Picker("Ink", selection: $pigment) { ForEach(Pigment.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
-                    Picker("Pen width", selection: $nib) { Text("Fine").tag(CGFloat(1.3)); Text("Medium").tag(CGFloat(2.5)); Text("Broad").tag(CGFloat(5)) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle().fill(Color(cgColor: pigment.color)).frame(width: 17, height: 17)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                    }.frame(minWidth: 40, minHeight: 40)
-                }.accessibilityLabel("Ink settings").help("Ink settings")
-                Menu {
-                    Picker("Page zoom", selection: $zoom) { Text("Fit width").tag(CGFloat(1)); Text("150%").tag(CGFloat(1.5)); Text("200%").tag(CGFloat(2)) }
-                    Picker("Paper", selection: Binding(get: { page.stock }, set: { var next = page; next.stock = $0; commit(next) })) {
-                        ForEach(Stock.allCases) { Text($0.label).tag($0) }
-                    }.disabled(page.pdfPage != nil)
-                } label: {
-                    Image(systemName: "slider.horizontal.3").frame(minWidth: 36, minHeight: 40)
-                }.accessibilityLabel("Page settings").help("Paper and zoom")
-            }
-            .menuStyle(.button).buttonStyle(.plain)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 13))
-            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(FolioStyle.line) }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-        }
-        .frame(maxWidth: .infinity).background(FolioStyle.cream)
-    }
-
     private func pageControls(compact: Bool) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -257,6 +205,14 @@ struct Editor: View {
         .overlay(alignment: .top) { Rectangle().fill(FolioStyle.line).frame(height: 1) }
     }
 
+    private var paperStock: Binding<Stock> {
+        Binding(get: { page.stock }, set: { stock in
+            var next = page
+            next.stock = stock
+            commit(next)
+        })
+    }
+
     private var canvas: some View {
         GeometryReader { area in
             let width = max(40, min(area.size.width - 28, 760)) * zoom
@@ -291,7 +247,15 @@ struct Editor: View {
                     .overlay { Rectangle().strokeBorder(FolioStyle.line, lineWidth: 0.7).allowsHitTesting(false) }
                     .shadow(color: FolioStyle.ink.opacity(0.13), radius: 3, y: 2)
                     .padding(14).frame(minWidth: area.size.width)
-            }.scrollDisabled(tool != .hand && tool != .text)
+            }
+                .scrollDisabled(tool != .hand && tool != .text)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        EditorToolPill(tool: $tool, pigment: $pigment, nib: $nib,
+                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil)
+                        if tool == .text { textInstructions }
+                    }
+                }
                 .background(FolioStyle.cream.overlay { FolioGrid() })
         }
     }
@@ -393,18 +357,6 @@ struct Editor: View {
     private func appendPage() {
         book.pages.append(Leaf(stock: page.stock))
         select(book.pages.count - 1)
-    }
-}
-
-private extension Tool {
-    var tabColor: Color {
-        switch self {
-        case .hand: FolioStyle.sky
-        case .pen: FolioStyle.blush
-        case .highlight: FolioStyle.butter
-        case .erase: FolioStyle.mint
-        case .text: FolioStyle.lavender
-        }
     }
 }
 

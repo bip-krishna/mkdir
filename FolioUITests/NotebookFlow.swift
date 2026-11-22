@@ -16,6 +16,13 @@ final class NotebookFlow: XCTestCase {
         app.buttons["Create"].activate()
         let pageText = app.buttons["Text"]
         XCTAssertTrue(pageText.waitForExistence(timeout: 8))
+        for name in ["Hand", "Pen", "Highlight", "Erase", "Text"] {
+            XCTAssertTrue(app.buttons[name].isHittable, "The floating toolbar should expose \(name).")
+        }
+        app.buttons["Highlight"].activate()
+        XCTAssertTrue(app.buttons["Highlight"].isSelected)
+        app.buttons["Erase"].activate()
+        XCTAssertTrue(app.buttons["Erase"].isSelected)
         pageText.activate()
         app.placeText(x: 0.20, y: 0.10)
         let editor = app.textViews["inlineText"]

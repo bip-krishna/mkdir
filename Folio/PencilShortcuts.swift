@@ -154,7 +154,7 @@ private struct PencilPaletteView: View {
                         } label: {
                             Image(systemName: item.symbol)
                                 .frame(width: 44, height: 44)
-                                .background(item == tool ? FolioStyle.blush : .clear, in: Capsule())
+                                .background(item == tool ? item.selectionTint : .clear, in: Capsule())
                                 .overlay {
                                     if item == tool { Capsule().strokeBorder(FolioStyle.ink, lineWidth: 1.2) }
                                 }

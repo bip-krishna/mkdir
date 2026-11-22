@@ -1,0 +1,153 @@
+import SwiftUI
+
+struct EditorToolPill: View {
+    @Binding var tool: Tool
+    @Binding var pigment: Pigment
+    @Binding var nib: CGFloat
+    @Binding var zoom: CGFloat
+    @Binding var stock: Stock
+    let isPDF: Bool
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(labelled: true).fixedSize(horizontal: true, vertical: false)
+            row(labelled: false).fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal) {
+                row(labelled: false)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .modifier(PillSurface(opaque: reduceTransparency))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func row(labelled: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Tool.allCases, id: \.self) { item in
+                let title = item.rawValue.capitalized
+                let selected = tool == item
+                Button {
+                    tool = item
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 17, weight: selected ? .semibold : .medium))
+                        if labelled {
+                            Text(title)
+                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, labelled ? 12 : 0)
+                    .frame(minWidth: 38, minHeight: 36)
+                    .background {
+                        if selected {
+                            Capsule()
+                                .fill(item.selectionTint)
+                                .overlay { Capsule().strokeBorder(FolioStyle.ink.opacity(0.65), lineWidth: 1) }
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(title)
+            }
+
+            Capsule()
+                .fill(FolioStyle.ink.opacity(0.22))
+                .frame(width: 1, height: 20)
+                .padding(.horizontal, 4)
+                .accessibilityHidden(true)
+
+            Menu {
+                Picker("Ink", selection: $pigment) {
+                    ForEach(Pigment.allCases, id: \.self) { ink in
+                        Text(ink.rawValue.capitalized).tag(ink)
+                    }
+                }
+                Picker("Pen width", selection: $nib) {
+                    ForEach(PenWidth.allCases, id: \.self) { width in
+                        Text(width.label).tag(width.rawValue)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color(cgColor: pigment.color))
+                        .frame(width: 18, height: 18)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Ink settings")
+            .accessibilityValue(pigment.rawValue.capitalized)
+            .help("Ink settings")
+
+            Menu {
+                Picker("Page zoom", selection: $zoom) {
+                    Text("Fit width").tag(CGFloat(1))
+                    Text("150%").tag(CGFloat(1.5))
+                    Text("200%").tag(CGFloat(2))
+                }
+                Picker("Paper", selection: $stock) {
+                    ForEach(Stock.allCases) { paper in
+                        Text(paper.label).tag(paper)
+                    }
+                }
+                .disabled(isPDF)
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Page settings")
+            .help("Paper and zoom")
+        }
+        .foregroundStyle(FolioStyle.ink)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+    }
+}
+
+private struct PillSurface: ViewModifier {
+    let opaque: Bool
+
+    func body(content: Content) -> some View {
+        if opaque {
+            content
+                .background(FolioStyle.sheet, in: Capsule())
+                .overlay { Capsule().strokeBorder(FolioStyle.line) }
+        } else if #available(iOS 26, macOS 26, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content
+                .background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(FolioStyle.line) }
+                .shadow(color: FolioStyle.ink.opacity(0.12), radius: 4, y: 2)
+        }
+    }
+}
+
+extension Tool {
+    var selectionTint: Color {
+        switch self {
+        case .hand: FolioStyle.sky
+        case .pen: FolioStyle.blush
+        case .highlight: FolioStyle.butter
+        case .erase: FolioStyle.mint
+        case .text: FolioStyle.lavender
+        }
+    }
+}
