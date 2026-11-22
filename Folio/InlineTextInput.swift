@@ -30,6 +30,7 @@ struct InlineTextInput: UIViewRepresentable {
         input.delegate = context.coordinator
         input.backgroundColor = .clear
         input.isScrollEnabled = false
+        if #available(iOS 18.0, *) { input.mathExpressionCompletionType = .yes }
         input.textContainerInset = .zero
         input.textContainer.lineFragmentPadding = 0
         input.accessibilityIdentifier = "inlineText"
@@ -76,6 +77,7 @@ struct InlineTextInput: NSViewRepresentable {
         input.isRichText = false
         input.allowsUndo = true
         input.drawsBackground = false
+        if #available(macOS 15.0, *) { input.mathExpressionCompletionType = .yes }
         input.textContainerInset = .zero
         input.textContainer?.lineFragmentPadding = 0
         input.textContainer?.widthTracksTextView = true
