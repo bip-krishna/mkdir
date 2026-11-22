@@ -114,21 +114,10 @@ extension Leaf {
 
     mutating func setPlotLimit(_ limit: Double, for id: UUID, revision: UUID) -> Bool {
         guard PlotScale.levels.contains(limit),
-              var link = mathLinks?.first(where: { $0.id == id && $0.revision == revision && $0.state == .current }),
-              let old = link.graph, !old.ids.isEmpty, let row = link.row(in: self),
-              let function = PageMath(link.expression)?.graph else { return false }
+              let link = mathLinks?.first(where: { $0.id == id && $0.revision == revision }),
+              let graph = NotebookPlot(link, on: self) else { return false }
         if limit == link.plotLimit { return true }
-        var page = self
-        page.ink?.removeAll { old.ids.contains($0.id) }
-        guard let strokes = page.mathGraph(MathPlot(function: function, limit: limit), for: row, previousBounds: old.bounds)
-        else { return false }
-        page.ink = (page.ink ?? []) + strokes
-        link.graph = .init(strokes)
-        link.plotLimit = limit
-        link.revision = UUID()
-        page.saveLink(link)
-        self = page
-        return true
+        return graph.transform(translation: .zero, magnification: link.plotLimit / limit).apply(to: &self)
     }
 
     /// Both outputs are replaced in a single page write, without altering unrelated ink.

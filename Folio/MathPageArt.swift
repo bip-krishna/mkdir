@@ -26,11 +26,16 @@ extension Leaf {
         return placeMath(strokes, origins: beside ? [right, below] : [below], obstacles: mathObstacles, previousBounds: previousBounds)
     }
 
+    static func plotSide(on size: CGSize) -> CGFloat { min(204, min(size.width, size.height) - 36) }
+
     func mathGraph(_ plot: MathPlot, for row: MathInkRow, previousBounds: CGRect? = nil, legacyStyle: Bool = false) -> [Mark]? {
         guard previousBounds != nil || !plot.segments.isEmpty else { return nil }
-        let side = min(204, min(size.width, size.height) - 36)
+        let side = Self.plotSide(on: size)
         guard side >= 80 else { return nil }
         let marks = plot.strokes(side: side, dark: stock == .midnight && pdfPage == nil, legacyStyle: legacyStyle)
+        if let previousBounds {
+            return NotebookPlot.place(marks, at: previousBounds.origin, on: size)
+        }
         let obstacles = mathObstacles
         let preferred = CGPoint(x: max(15, min(row.bounds.minX + 10, size.width - side - 18)),
                                 y: row.bounds.maxY + 20)
@@ -100,7 +105,7 @@ extension MathPlot {
             marks.append(line([CGPoint(x: position, y: middle - 3), CGPoint(x: position, y: middle + 3)], color: axis, width: 1.25))
             marks.append(line([CGPoint(x: middle - 3, y: position), CGPoint(x: middle + 3, y: position)], color: axis, width: 1.25))
         }
-        let number = MathCalculation.format(limit)
+        let number = limit.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...3)))
         let labelWidth = CGFloat(number.count) * captionSize * 0.9
         let rightInset = legacyStyle ? 14 : max(14, labelWidth)
         let topInset = legacyStyle ? 16 : max(16, labelWidth + 5)

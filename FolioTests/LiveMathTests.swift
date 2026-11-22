@@ -59,6 +59,38 @@ struct LiveMathTests {
         #expect(page.mathLinks?.first?.plotLimit == 20)
     }
 
+    @Test func directPlotGesturesPreserveOverlappingInkAndReopenAtTheMovedPosition() throws {
+        let source = line(40, 50, 18, 16)
+        var page = Leaf(ink: [source])
+        let row = try #require(MathInkRow.selection([source]))
+        var link = LiveMathLink(row: row, expression: "h = t^2")
+        let function = try #require(PageMath(link.expression)?.graph)
+        let original = try #require(page.mathGraph(MathPlot(function: function), for: row))
+        page.ink?.append(contentsOf: original)
+        link.graph = .init(original)
+        page.saveLink(link)
+        let plot = try #require(NotebookPlot(link, on: page))
+        let change = plot.transform(translation: CGSize(width: 30, height: 67), magnification: 1.6)
+        let annotation = line(plot.bounds.midX + 30, plot.bounds.midY + 67, 11, 5)
+        page.ink?.append(annotation)
+        let applied = change.apply(to: &page)
+        #expect(applied)
+        let saved = try JSONDecoder().decode(Leaf.self, from: JSONEncoder().encode(page))
+        let resized = try #require(saved.mathLinks?.first)
+        #expect(resized.plotLimit == 6.25)
+        #expect(resized.graph?.bounds.origin == CGPoint(x: plot.bounds.minX + 30, y: plot.bounds.minY + 67))
+        #expect(saved.ink?.first?.id == source.id && saved.ink?.last?.id == annotation.id)
+        let staleApplied = change.apply(to: &page)
+        #expect(!staleApplied)
+        page.refreshMath(id: resized.id, revision: resized.revision, reading: .init(native: "h=2t", optical: nil))
+        #expect(page.mathLinks?.first?.graph?.bounds.origin == resized.graph?.bounds.origin)
+        #expect(page.mathLinks?.first?.plotLimit == 6.25)
+        let boundary = plot.transform(translation: CGSize(width: -10000, height: 10000), magnification: 100)
+        let bounds = MathInkRow.bounds(of: boundary.strokes)
+        #expect(bounds.minX == 4 && bounds.maxY == page.size.height - 4)
+        #expect(boundary.range == 0.25)
+    }
+
     @Test func legacyInkMustMatchTheOriginalRendering() async throws {
         let source = [line(50, 70, 10, 20), line(67, 81, 8, 0), line(84, 70, 4, 20),
                       line(96, 78, 12, 0), line(96, 84, 12, 0)]
