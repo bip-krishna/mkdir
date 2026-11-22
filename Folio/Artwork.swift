@@ -6,38 +6,6 @@ extension Color {
     static let vermilion = Color(red: 0.62, green: 0.24, blue: 0.14)
 }
 
-// A woodcut-style landscape built from contour lines in the cover's own coordinates.
-struct Landscape: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width, h = size.height
-            let sun = CGPoint(x: w * 0.70, y: h * 0.28)
-            let radius = min(w, h) * 0.125
-            for index in 0..<32 {
-                let angle = CGFloat(index) * .pi / 16
-                var ray = Path()
-                for (step, r) in [radius * 1.2, radius * (index.isMultiple(of: 3) ? 1.65 : 1.48)].enumerated() {
-                    let p = CGPoint(x: sun.x + cos(angle) * r, y: sun.y + sin(angle) * r)
-                    if step == 0 { ray.move(to: p) } else { ray.addLine(to: p) }
-                }
-                ctx.stroke(ray, with: .color(.parchment.opacity(0.8)), lineWidth: 0.9)
-            }
-            ctx.fill(Path(ellipseIn: CGRect(x: sun.x-radius, y: sun.y-radius, width: radius*2, height: radius*2)), with: .color(.parchment))
-            for index in 0..<32 {
-                var line = Path()
-                let offset = CGFloat(index) / 44
-                for n in 0...120 {
-                    let t = CGFloat(n) / 120
-                    let ridge = 0.55 + 0.13 * sin(t * 8 + offset * 3) + 0.04 * sin(t * 17 + offset * 8)
-                    let p = CGPoint(x: t*w, y: (ridge+offset)*h)
-                    if n == 0 { line.move(to: p) } else { line.addLine(to: p) }
-                }
-                ctx.stroke(line, with: .color(.parchment.opacity(0.77)), lineWidth: index.isMultiple(of: 5) ? 1.55 : 0.8)
-            }
-        }.clipped().accessibilityHidden(true)
-    }
-}
-
 struct BookCover: View {
     let book: Book
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -45,19 +13,21 @@ struct BookCover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(spacing: 0) {
-                ZStack {
-                    FolioSticker(cover: book.cover).padding(.top, 4)
-                    CoverAccents().foregroundStyle(FolioStyle.ink.opacity(0.65))
-                }
-                .padding(.leading, 8)
-                .aspectRatio(1.9, contentMode: .fit)
+                Color.clear.aspectRatio(1.85, contentMode: .fit)
+                    .overlay {
+                        ZStack {
+                            FolioSticker(cover: book.cover).padding(.top, 5)
+                            CoverAccents().foregroundStyle(FolioStyle.ink.opacity(0.65))
+                        }.padding(.leading, 8)
+                    }
                 Text(book.title)
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 5).padding(.vertical, 3)
                     .background { FolioTape().fill(FolioStyle.sheet) }
-                    .padding(.leading, 12).padding(.trailing, 4).padding(.bottom, 11)
+                    .padding(.leading, 9).padding(.trailing, 3).padding(.bottom, 11)
             }
             .padding(.leading, 7).padding(.trailing, 3)
             .frame(maxWidth: .infinity)
