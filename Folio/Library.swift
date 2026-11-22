@@ -105,6 +105,26 @@ final class Library {
         }
     }
 
+    func rename(_ id: UUID, to title: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, var book = books.first(where: { $0.id == id }) else { return }
+        book.title = name
+        update(book)
+        flush(id)
+    }
+
+    func delete(_ id: UUID) {
+        guard books.contains(where: { $0.id == id }) else { return }
+        do {
+            try FileManager.default.removeItem(at: directory.appending(path: id.uuidString + ".json"))
+            pending.removeValue(forKey: id)?.cancel()
+            dirty.remove(id)
+            books.removeAll { $0.id == id }
+            let background = sourceURL(for: id)
+            if FileManager.default.fileExists(atPath: background.path) { try FileManager.default.removeItem(at: background) }
+        } catch { problem = error.localizedDescription }
+    }
+
     func flushAll() { for id in Array(dirty) { flush(id) } }
 
     private func flush(_ id: UUID) {

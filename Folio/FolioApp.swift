@@ -2,7 +2,16 @@ import SwiftUI
 
 @main
 struct FolioApp: App {
-    @State private var library = Library()
+    @State private var library: Library
+    init() {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["FOLIO_TEST_LIBRARY"], let id = UUID(uuidString: value) {
+            _library = State(initialValue: Library(directory: URL.temporaryDirectory.appending(path: id.uuidString)))
+            return
+        }
+        #endif
+        _library = State(initialValue: Library())
+    }
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {

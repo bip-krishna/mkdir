@@ -7,6 +7,9 @@ struct Shelf: View {
     @State private var creating = false
     @State private var pickingPDF = false
     @State private var readingPDF = false
+    @State private var renaming: Book?
+    @State private var deleting: Book?
+    @State private var revisedTitle = ""
     @State private var query = ""
     var body: some View {
         NavigationStack(path: $route) {
@@ -23,7 +26,7 @@ struct Shelf: View {
                         }.buttonStyle(.plain).accessibilityLabel("Import PDF").help("Import PDF").keyboardShortcut("i", modifiers: [.command, .shift])
                         Button { creating = true } label: { Image(systemName: "plus").font(.title3.bold()).frame(width: 40, height: 40) }
                             .buttonStyle(.plain).foregroundStyle(Color.parchment).background(Color.graphite, in: Circle())
-                            .accessibilityLabel("New notebook").keyboardShortcut("n", modifiers: [.command, .shift])
+                            .accessibilityIdentifier("newNotebook").accessibilityLabel("New notebook").keyboardShortcut("n", modifiers: [.command, .shift])
                     }
                     Divider()
                     if library.books.isEmpty {
@@ -38,7 +41,11 @@ struct Shelf: View {
                         if matches.isEmpty { Text("No matching notebooks").foregroundStyle(.secondary) }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 155, maximum: 245), spacing: 18)], alignment: .leading, spacing: 20) {
                             ForEach(matches) { book in
-                                NavigationLink(value: book.id) { BookCover(book: book) }.buttonStyle(.plain)
+                                NavigationLink(value: book.id) { BookCover(book: book) }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
+                                    .contextMenu {
+                                        Button("Rename notebook") { revisedTitle = book.title; renaming = book }
+                                        Button("Delete notebook", role: .destructive) { deleting = book }
+                                    }
                             }
                         }
                     }
@@ -75,6 +82,15 @@ struct Shelf: View {
                 }
             }
         }
+        .alert("Rename notebook", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { book in
+            TextField("Notebook title", text: $revisedTitle)
+            Button("Save") { library.rename(book.id, to: revisedTitle) }.disabled(revisedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete notebook?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { book in
+            Button("Delete", role: .destructive) { library.delete(book.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { book in Text("“\(book.title)” and its pages will be removed from this device.") }
         .alert("Library notice", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
             Button("OK") { library.problem = nil }
         } message: { Text(library.problem ?? "") }
@@ -83,6 +99,7 @@ struct Shelf: View {
 
 struct NewBook: View {
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var editingTitle: Bool
     @State private var title = ""
     @State private var cover = Cover.fern
     @State private var stock = Stock.ruled
@@ -90,15 +107,17 @@ struct NewBook: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("New notebook").font(.system(.largeTitle, design: .serif))
-            TextField("Notebook title", text: $title).textFieldStyle(.roundedBorder)
+            TextField("Notebook title", text: $title).textFieldStyle(.roundedBorder).accessibilityIdentifier("notebookTitle")
+                .focused($editingTitle)
+                .onSubmit { if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { save(title, cover, stock) } }
             Picker("Cover", selection: $cover) { ForEach(Cover.allCases) { Text($0.rawValue.capitalized).tag($0) } }
             Picker("Paper", selection: $stock) { ForEach(Stock.allCases) { Text($0.label).tag($0) } }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create") { save(title, cover, stock) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Create") { save(title, cover, stock) }.buttonStyle(.borderedProminent)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(28).frame(idealWidth: 370).presentationDetents([.medium, .large])
+        }.padding(28).frame(idealWidth: 370).onAppear { editingTitle = true }.presentationDetents([.medium, .large])
     }
 }

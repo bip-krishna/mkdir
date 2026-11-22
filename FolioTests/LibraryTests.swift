@@ -3,6 +3,21 @@ import XCTest
 
 @MainActor
 final class LibraryTests: XCTestCase {
+    func testRenameAndDeleteWithPendingEdits() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(directory: directory)
+        let id = try XCTUnwrap(library.create(title: "Old title", cover: .fern, stock: .plain))
+        library.rename(id, to: "  Revised  ")
+        XCTAssertEqual(Library(directory: directory).books.first?.title, "Revised")
+        var book = try XCTUnwrap(library.books.first)
+        book.pages[0].text = "Unflushed"
+        library.update(book)
+        library.delete(id)
+        library.flushAll()
+        XCTAssertTrue(Library(directory: directory).books.isEmpty)
+    }
+
     func testNotebookSurvivesReopen() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

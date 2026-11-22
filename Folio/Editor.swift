@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct Editor: View {
     @Binding var book: Book
+    @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
     @State private var source: CGPDFDocument?
     @State private var exportFile: PDFFile?
@@ -44,6 +45,13 @@ struct Editor: View {
         }.navigationTitle(book.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        // A rightward pen stroke must reach the canvas instead of the navigation stack.
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: { Label("Notebooks", systemImage: "chevron.backward") }
+            }
+        }
         #endif
         .onAppear {
             if book.pages.contains(where: { $0.pdfPage != nil }) {
@@ -141,17 +149,25 @@ struct Editor: View {
             let height = width * page.size.height / page.size.width
             ScrollView([.horizontal, .vertical]) {
                 ZStack {
-                    var visible = page
-                    let _ = visible.ink?.removeAll { erasures.contains($0.id) }
-                    PagePreview(page: visible, draft: draft, source: page.pdfPage.flatMap { source?.page(at: $0) })
+                    PagePreview(page: visiblePage, draft: draft, source: page.pdfPage.flatMap { source?.page(at: $0) })
                     if tool != .hand {
                         InkInput(move: { points in sample(points, scale: page.size.width / width) }, finish: finish)
-                            .accessibilityLabel("Drawing surface")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isImage)
+                            .accessibilityLabel("Drawing surface, \(page.ink?.count ?? 0) \(page.ink?.count == 1 ? "stroke" : "strokes")")
+                            .accessibilityIdentifier("pageCanvas")
                     }
                 }.frame(width: width, height: height).shadow(color: .black.opacity(0.17), radius: 4, y: 2)
                     .padding(14).frame(minWidth: area.size.width)
             }.scrollDisabled(tool != .hand).background(Color.gray.opacity(0.16))
         }
+    }
+
+    private var visiblePage: Leaf {
+        guard !erasures.isEmpty else { return page }
+        var visible = page
+        visible.ink?.removeAll { erasures.contains($0.id) }
+        return visible
     }
 
     private func sample(_ locations: [CGPoint], scale: CGFloat) {
