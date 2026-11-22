@@ -155,6 +155,9 @@ struct Editor: View {
                 .accessibilityAddTraits(.isHeader)
                 .layoutPriority(1)
             Spacer(minLength: 0)
+            if book.canSyncNotebook && DriveAuthorization.configured != nil {
+                DriveNotebookButton(id: book.id, link: book.notebookDrive)
+            }
             Button {
                 Task {
                     exporting = true

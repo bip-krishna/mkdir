@@ -109,7 +109,12 @@ struct Shelf: View {
             .navigationDestination(for: UUID.self) { id in
                 if let current = library.books.first(where: { $0.id == id }) {
                     Editor(book: Binding(get: { library.books.first(where: { $0.id == id }) ?? current }, set: { library.update($0) }))
-                        .onDisappear { library.flushAll() }
+                        .onAppear { library.trackOpenNotebook(id, opening: true) }
+                        .onDisappear {
+                            library.trackOpenNotebook(id, opening: false)
+                            library.flushAll()
+                            if current.notebookDrive != nil { Task { await library.refreshDriveNotebooks() } }
+                        }
                 }
             }
         }

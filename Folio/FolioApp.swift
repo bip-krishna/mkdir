@@ -22,8 +22,13 @@ struct FolioApp: App {
                 .defaultAppStorage(preferences)
                 .tint(FolioStyle.accent)
                 .preferredColorScheme(.light)
-                .onChange(of: phase) { _, new in
-                    if new == .active { library.resumeLinkedSaves() } else { library.flushAll() }
+                .onChange(of: phase, initial: true) { _, new in
+                    if new == .active {
+                        library.resumeLinkedSaves()
+                        Task { await library.refreshDriveNotebooks() }
+                    } else {
+                        library.flushAll()
+                    }
                 }
                 #if os(macOS)
                 .frame(minWidth: 540, minHeight: 440)

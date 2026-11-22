@@ -7,6 +7,7 @@ struct DriveShelf: View {
     let open: (UUID) -> Void
     @State private var account: DriveAccount?
     @State private var files: [DrivePDF] = []
+    @State private var notebooks: [DriveNotebookFile] = []
     @State private var query = ""
     @State private var busy = false
     @State private var problem: String?
@@ -33,6 +34,8 @@ struct DriveShelf: View {
             if let configuration = DriveAuthorization.configured {
                 controls(configuration)
                 if account != nil {
+                    notebookList
+                    Text("PDFs").font(FolioStyle.display(21)).accessibilityAddTraits(.isHeader)
                     TextField("Find a PDF", text: $query)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("searchDrivePDFs")
@@ -91,7 +94,7 @@ struct DriveShelf: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Refresh Google Drive PDFs")
+                .accessibilityLabel("Refresh Google Drive files")
                 Menu {
                     Button("Reconnect Google Drive") {
                         Task { await work { try await connect(configuration, purpose: .signIn) } }
@@ -102,6 +105,7 @@ struct DriveShelf: View {
                                 try await library.googleDrive.disconnect()
                                 account = nil
                                 files = []
+                                notebooks = []
                                 query = ""
                             }
                         }
@@ -114,6 +118,52 @@ struct DriveShelf: View {
             }
         }
         .disabled(busy)
+    }
+
+    private var notebookList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Folio notebooks").font(FolioStyle.display(21)).accessibilityAddTraits(.isHeader)
+            if notebooks.isEmpty && !busy {
+                Text("To sync a notebook, open it and choose Sync with Google Drive from the cloud button.")
+                    .font(.subheadline).foregroundStyle(FolioStyle.muted)
+            }
+            ForEach(notebooks) { file in
+                Divider().overlay(FolioStyle.line)
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await activateNotebook(file, asCopy: false) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "book.closed").frame(width: 26).foregroundStyle(FolioStyle.muted)
+                            Text(file.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.forward").font(.caption)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("driveNotebook-" + file.id)
+                    Menu {
+                        Button("Import Drive version as a copy") {
+                            Task { await activateNotebook(file, asCopy: true) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden)
+                    .accessibilityLabel("Options for \(file.title)")
+                }
+                .disabled(busy)
+            }
+        }
+    }
+
+    private func activateNotebook(_ file: DriveNotebookFile, asCopy: Bool) async {
+        guard let account else { return }
+        await work {
+            let id = try await library.openDriveNotebook(file, accountID: account.permissionId, asCopy: asCopy)
+            open(id)
+        }
     }
 
     private func row(_ file: DrivePDF) -> some View {
@@ -165,7 +215,15 @@ struct DriveShelf: View {
 
     private func reload() async throws {
         account = try await library.googleDrive.account()
-        files = account == nil ? [] : try await library.googleDrive.list()
+        guard let account else {
+            files = []
+            notebooks = []
+            return
+        }
+        async let pdfs = library.googleDrive.list()
+        async let notes = library.googleDrive.listNotebooks(accountID: account.permissionId)
+        (files, notebooks) = try await (pdfs, notes)
+        await library.refreshDriveNotebooks(notebooks, accountID: account.permissionId)
     }
 
     private func connect(_ configuration: DriveAuthorization, purpose: DriveAuthorization.Purpose) async throws {
@@ -179,7 +237,6 @@ struct DriveShelf: View {
         }
         let connected = try await library.googleDrive.connect(attempt: attempt, callback: callback, expectedAccountID: expected)
         account = connected
-        files = []
         library.resumeDriveSaves(account: connected)
         try await reload()
     }

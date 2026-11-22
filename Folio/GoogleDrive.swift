@@ -42,24 +42,37 @@ struct DriveFiles: Sendable {
     }
 
     func list(token: String) async throws -> [DrivePDF] {
-        struct Page: Decodable { let nextPageToken: String?; let files: [DrivePDF]? }
-        var files: [String: DrivePDF] = [:]
-        var query = ["q": "mimeType = 'application/pdf' and trashed = false",
-                     "fields": "nextPageToken,files(\(DrivePDF.fields))", "pageSize": "100",
-                     "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"]
+        let items: [DrivePDF] = try await listItems(
+            query: ["q": "mimeType = 'application/pdf' and trashed = false",
+                    "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"],
+            fields: DrivePDF.fields, token: token)
+        return Dictionary(items.filter(\.isPDF).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            .values.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+    }
+
+    private struct Page<Item: Decodable>: Decodable {
+        let nextPageToken: String?
+        let files: [Item]?
+    }
+
+    func listItems<Item: Decodable & Sendable>(query requested: [String: String], fields: String, token: String) async throws -> [Item] {
+        var items: [Item] = []
+        var query = requested
+        query["pageSize"] = "100"
+        query["fields"] = "nextPageToken,files(\(fields))"
         var usedTokens = Set<String>()
         repeat {
             let request = try Self.request("/drive/v3/files", token: token, query: query)
             let (data, _) = try await response(request)
-            let page = try JSONDecoder().decode(Page.self, from: data)
-            for file in page.files ?? [] where file.isPDF { files[file.id] = file }
+            let page = try JSONDecoder().decode(Page<Item>.self, from: data)
+            items.append(contentsOf: page.files ?? [])
             query["pageToken"] = page.nextPageToken
             if let next = page.nextPageToken, !usedTokens.insert(next).inserted { throw DriveIssue.invalidResponse }
         } while query["pageToken"] != nil
-        return files.values.sorted {
-            let order = $0.name.localizedStandardCompare($1.name)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
-        }
+        return items
     }
 
     func download(_ id: String, token: String, editing: Bool) async throws -> (DrivePDF, Data) {
@@ -73,27 +86,34 @@ struct DriveFiles: Sendable {
         let (file, headers) = try await metadata(id, token: token)
         guard file.isPDF else { throw DriveIssue.permission }
         guard file.canEdit else { throw LinkIssue.readOnly }
-        let matches = { (hash: Data, hex: String) in hash.map { String(format: "%02x", $0) }.joined() == hex.lowercased() }
-        if let checksum = file.sha256Checksum {
-            if matches(digest, checksum) { return }
-            guard matches(baseline, checksum) else { throw LinkIssue.changed }
-        } else {
-            let current = LinkedPDF.digest(try await contents(id, token: token))
-            if current == digest { return }
-            guard current == baseline else { throw LinkIssue.changed }
-        }
+        let current = try await contentDigest(id, checksum: file.sha256Checksum, token: token)
+        if current == digest { return }
+        guard current == baseline else { throw LinkIssue.changed }
+        let saved = try await upload(bytes, to: id, updating: true, token: token,
+                                     tag: headers.value(forHTTPHeaderField: "ETag"))
+        struct Uploaded: Decodable { let id: String; let sha256Checksum: String? }
+        let receipt = try JSONDecoder().decode(Uploaded.self, from: saved)
+        guard receipt.id == id, receipt.sha256Checksum.map({ Self.hex(digest) == $0.lowercased() }) != false else { throw DriveIssue.invalidResponse }
+    }
 
+    func upload(_ bytes: Data, to id: String, updating: Bool, token: String,
+                metadata: Data? = nil, tag: String? = nil, mime: String = "application/pdf") async throws -> Data {
         let resumable = bytes.count > 5_000_000
-        var request = try Self.request("/upload/drive/v3/files/" + Self.fileID(id), token: token, query: [
-            "uploadType": resumable ? "resumable" : "media", "supportsAllDrives": "true", "fields": "id,sha256Checksum"
+        let path = updating ? "/upload/drive/v3/files/" + (try Self.fileID(id)) : "/upload/drive/v3/files"
+        let type = resumable ? "resumable" : (metadata == nil ? "media" : "multipart")
+        var request = try Self.request(path, token: token, query: [
+            "uploadType": type, "supportsAllDrives": "true", "fields": "id,sha256Checksum"
         ])
-        request.httpMethod = "PATCH"
-        if let tag = headers.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\"") {
-            request.setValue(tag, forHTTPHeaderField: "If-Match")
-        }
+        request.httpMethod = updating ? "PATCH" : "POST"
+        if let tag, tag.hasPrefix("\"") { request.setValue(tag, forHTTPHeaderField: "If-Match") }
+
         if resumable {
-            request.setValue("application/pdf", forHTTPHeaderField: "X-Upload-Content-Type")
+            request.setValue(mime, forHTTPHeaderField: "X-Upload-Content-Type")
             request.setValue(String(bytes.count), forHTTPHeaderField: "X-Upload-Content-Length")
+            if let metadata {
+                request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                request.httpBody = metadata
+            }
             let (_, initiation) = try await response(request)
             guard let location = initiation.value(forHTTPHeaderField: "Location"), let url = URL(string: location),
                   url.scheme == "https", url.host == "www.googleapis.com" || url.host == "upload.googleapis.com",
@@ -101,14 +121,36 @@ struct DriveFiles: Sendable {
             request = URLRequest(url: url)
             request.httpMethod = "PUT"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(mime, forHTTPHeaderField: "Content-Type")
+            request.httpBody = bytes
+        } else if let metadata {
+            let boundary = UUID().uuidString
+            var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=utf-8\r\n\r\n".utf8)
+            body.append(metadata)
+            body.append(Data("\r\n--\(boundary)\r\nContent-Type: \(mime)\r\n\r\n".utf8))
+            body.append(bytes)
+            body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+            request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        } else {
+            request.setValue(mime, forHTTPHeaderField: "Content-Type")
+            request.httpBody = bytes
         }
-        request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
-        request.httpBody = bytes
-        let (saved, _) = try await response(request)
-        struct Uploaded: Decodable { let id: String; let sha256Checksum: String? }
-        let receipt = try JSONDecoder().decode(Uploaded.self, from: saved)
-        guard receipt.id == id, receipt.sha256Checksum.map({ matches(digest, $0) }) != false else { throw DriveIssue.invalidResponse }
+        return try await response(request).0
     }
+
+    func contentDigest(_ id: String, checksum: String?, token: String) async throws -> Data {
+        if let checksum, checksum.utf8.count == 64 {
+            let pairs = Array(checksum.utf8)
+            let bytes = stride(from: 0, to: pairs.count, by: 2).compactMap {
+                UInt8(String(decoding: pairs[$0..<($0 + 2)], as: UTF8.self), radix: 16)
+            }
+            if bytes.count == 32 { return Data(bytes) }
+        }
+        return LinkedPDF.digest(try await contents(id, token: token))
+    }
+
+    static func hex(_ digest: Data) -> String { digest.map { String(format: "%02x", $0) }.joined() }
 
     private func metadata(_ id: String, token: String) async throws -> (DrivePDF, HTTPURLResponse) {
         let request = try Self.request("/drive/v3/files/" + Self.fileID(id), token: token, query: [
@@ -120,13 +162,13 @@ struct DriveFiles: Sendable {
         return (file, headers)
     }
 
-    private func contents(_ id: String, token: String) async throws -> Data {
+    func contents(_ id: String, token: String) async throws -> Data {
         let request = try Self.request("/drive/v3/files/" + Self.fileID(id), token: token,
                                        query: ["alt": "media", "supportsAllDrives": "true"])
         return try await response(request).0
     }
 
-    private func response(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func response(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let result = try await send(request)
         switch result.1.statusCode {
         case 200..<300: return result
@@ -150,12 +192,12 @@ struct DriveFiles: Sendable {
         }
     }
 
-    private static func fileID(_ id: String) throws -> String {
+    static func fileID(_ id: String) throws -> String {
         guard id.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else { throw DriveIssue.invalidResponse }
         return id
     }
 
-    private static func request(_ path: String, token: String, query: [String: String]) throws -> URLRequest {
+    static func request(_ path: String, token: String, query: [String: String]) throws -> URLRequest {
         var url = URLComponents()
         url.scheme = "https"
         url.host = "www.googleapis.com"
@@ -168,7 +210,7 @@ struct DriveFiles: Sendable {
     }
 }
 
-actor GoogleDrive: DrivePDFStore {
+actor GoogleDrive: DrivePDFStore, DriveNotebookStore {
     private struct Token: Decodable, Sendable {
         let accessToken: String
         let refreshToken: String?
@@ -246,6 +288,24 @@ actor GoogleDrive: DrivePDFStore {
     func write(_ bytes: Data, digest: Data, baseline: Data, to source: DrivePDFSource) async throws {
         try await authorized(accountID: source.accountID) {
             try await files.write(bytes, digest: digest, baseline: baseline, to: source.fileID, token: $0)
+        }
+    }
+
+    func listNotebooks(accountID: String) async throws -> [DriveNotebookFile] {
+        try await authorized(accountID: accountID) { try await files.listNotebooks(token: $0) }
+    }
+
+    func reserveNotebookID(accountID: String) async throws -> String {
+        try await authorized(accountID: accountID) { try await files.reserveID(token: $0) }
+    }
+
+    func downloadNotebook(file: DriveNotebookFile, accountID: String) async throws -> Data {
+        try await authorized(accountID: accountID) { try await files.contents(file.id, token: $0) }
+    }
+
+    func saveNotebook(_ record: PendingNotebookSave, notebookID: UUID, link: NotebookDriveLink, fileID: String) async throws {
+        try await authorized(accountID: link.accountID) {
+            try await files.saveNotebook(record, notebookID: notebookID, baseline: link.baseline, id: fileID, token: $0)
         }
     }
 

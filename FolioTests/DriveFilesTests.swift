@@ -48,6 +48,34 @@ struct DriveFilesTests {
         #expect(result.map(\.id) == ["pdf_2", "pdf_1"])
     }
 
+    @Test func notebookUploadIncludesTheReservedIDAndDriveFolder() async throws {
+        let id = UUID()
+        let record = PendingNotebookSave(revision: 1, data: Data("editable notebook".utf8), filename: "Notes.folio")
+        let drive = DriveFiles { request in
+            let url = try #require(request.url)
+            switch (url.path, request.httpMethod) {
+            case ("/drive/v3/files/generateIds", "GET"):
+                return try response(request, body: #"{"ids":["reserved-id"]}"#)
+            case ("/drive/v3/files", "GET"):
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                #expect(query?.first(where: { $0.name == "q" })?.value?.contains("notebook-folder") == true)
+                return try response(request, body: #"{"files":[{"id":"folder-id"}]}"#)
+            case ("/upload/drive/v3/files", "POST"):
+                let body = try #require(request.httpBody)
+                let text = String(decoding: body, as: UTF8.self)
+                #expect(text.contains("reserved-id"))
+                #expect(text.contains("folder-id"))
+                #expect(text.contains(id.uuidString))
+                #expect(text.contains("Notes.folio"))
+                #expect(text.contains("editable notebook"))
+                return try response(request, body: #"{"id":"reserved-id"}"#)
+            default: throw DriveIssue.invalidResponse
+            }
+        }
+        let reserved = try await drive.reserveID(token: "test")
+        try await drive.saveNotebook(record, notebookID: id, baseline: nil, id: reserved, token: "test")
+    }
+
     @Test func updatesTheOriginalIDAndRefusesAChangedBaseline() async throws {
         let original = LinkedPDF.digest(Data("before".utf8))
         let edited = Data("after".utf8)

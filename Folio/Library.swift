@@ -44,6 +44,11 @@ struct Book: Identifiable, Codable {
     var modified = Date()
     var link: PDFLink?
     var scrolling: PageScrolling?
+    var notebookDrive: NotebookDriveLink?
+
+    var canSyncNotebook: Bool {
+        link == nil && !pages.isEmpty && pages.allSatisfy { $0.pdfPage == nil && $0.pdfSize == nil }
+    }
 }
 
 @MainActor @Observable
@@ -52,6 +57,9 @@ final class Library {
     private let directory: URL
     let googleDrive: GoogleDrive
     private let drivePDFs: any DrivePDFStore
+    private let driveNotebooks: any DriveNotebookStore
+    private var openNotebooks: [UUID: Int] = [:]
+    private var refreshingNotebooks = false
     var problem: String?
     private var pending: [UUID: Task<Void, Never>] = [:]
     private var dirty: Set<UUID> = []
@@ -60,10 +68,11 @@ final class Library {
     private(set) var syncState: [UUID: PDFSyncState] = [:]
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "Folio/Books"),
-         drivePDFs: (any DrivePDFStore)? = nil) {
+         drivePDFs: (any DrivePDFStore)? = nil, driveNotebooks: (any DriveNotebookStore)? = nil) {
         let googleDrive = GoogleDrive()
         self.googleDrive = googleDrive
         self.drivePDFs = drivePDFs ?? googleDrive
+        self.driveNotebooks = driveNotebooks ?? googleDrive
         self.directory = directory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -115,6 +124,8 @@ final class Library {
         var updated = book
         updated.link = books[index].link
         updated.link?.revision += 1
+        updated.notebookDrive = books[index].notebookDrive
+        updated.notebookDrive?.revision += 1
         updated.modified = Date()
         books[index] = updated
         dirty.insert(book.id)
@@ -145,7 +156,11 @@ final class Library {
         guard !name.isEmpty, var book = books.first(where: { $0.id == id }) else { return }
         book.title = name
         book.modified = Date()
-        do { try store(book) } catch { problem = error.localizedDescription }
+        book.notebookDrive?.revision += 1
+        do {
+            try store(book)
+            scheduleSync(id)
+        } catch { problem = error.localizedDescription }
     }
 
     func delete(_ id: UUID) {
@@ -158,6 +173,10 @@ final class Library {
             cancelScheduled(id)
             syncState[id] = nil
             try removeLinkFiles(id)
+            let notebookOutbox = notebookOutboxURL(id)
+            if FileManager.default.fileExists(atPath: notebookOutbox.path) {
+                try FileManager.default.removeItem(at: notebookOutbox)
+            }
             let background = sourceURL(for: id)
             if FileManager.default.fileExists(atPath: background.path) { try FileManager.default.removeItem(at: background) }
         } catch { problem = error.localizedDescription }
@@ -244,7 +263,8 @@ extension Library {
     }
 
     func resumeDriveSaves(account: DriveAccount) {
-        for book in books where book.link?.drive?.accountID == account.permissionId {
+        for book in books where book.link?.drive?.accountID == account.permissionId ||
+            book.notebookDrive?.accountID == account.permissionId {
             if case .needsAccess = syncState[book.id] { syncState[book.id] = nil }
             scheduleSync(book.id)
         }
@@ -281,8 +301,9 @@ extension Library {
     }
 
     func setAutomatic(_ enabled: Bool, for id: UUID) {
-        guard var book = books.first(where: { $0.id == id }), book.link != nil else { return }
+        guard var book = books.first(where: { $0.id == id }), book.link != nil || book.notebookDrive != nil else { return }
         book.link?.automatic = enabled
+        book.notebookDrive?.automatic = enabled
         do {
             try store(book)
             cancelScheduled(id)
@@ -302,7 +323,7 @@ extension Library {
     }
 
     func resumeLinkedSaves() {
-        for book in books where book.link?.hasChanges == true {
+        for book in books where book.link?.hasChanges == true || book.notebookDrive?.hasChanges == true {
             if case .waiting = syncState[book.id] { cancelScheduled(book.id) }
             scheduleSync(book.id)
         }
@@ -314,8 +335,11 @@ extension Library {
     }
 
     private func scheduleSync(_ id: UUID, after seconds: Int = 2) {
-        guard scheduled[id] == nil, let link = books.first(where: { $0.id == id })?.link,
-              link.automatic, link.hasChanges else { return }
+        guard scheduled[id] == nil, let book = books.first(where: { $0.id == id }) else { return }
+        let pdf = book.link
+        let notebook = book.notebookDrive
+        guard (pdf?.automatic == true && pdf?.hasChanges == true) ||
+              (notebook?.automatic == true && notebook?.hasChanges == true) else { return }
         switch syncState[id] {
         case .saving, .conflict, .needsAccess: return
         default: break
@@ -335,8 +359,12 @@ extension Library {
     }
 
     func syncNow(_ id: UUID) async {
-        guard syncState[id] != .saving, let snapshot = books.first(where: { $0.id == id }),
-              let link = snapshot.link, link.hasChanges else { return }
+        guard syncState[id] != .saving, let snapshot = books.first(where: { $0.id == id }) else { return }
+        if snapshot.notebookDrive != nil {
+            await syncNotebook(snapshot)
+            return
+        }
+        guard let link = snapshot.link, link.hasChanges else { return }
         scheduled.removeValue(forKey: id)?.cancel()
         syncState[id] = .saving
         do {
@@ -372,13 +400,19 @@ extension Library {
             if record.revision < link.revision {
                 await syncNow(id)
             } else { scheduleSync(id) }
-        } catch LinkIssue.changed { syncState[id] = .conflict }
-        catch DriveIssue.signIn { syncState[id] = .needsAccess(DriveIssue.signIn.localizedDescription) }
-        catch DriveIssue.permission { syncState[id] = .needsAccess(DriveIssue.permission.localizedDescription) }
-        catch {
+        } catch { reportSyncIssue(error, id: id) }
+    }
+
+    private func reportSyncIssue(_ error: Error, id: UUID) {
+        switch error {
+        case LinkIssue.changed:
+            syncState[id] = .conflict
+        case DriveIssue.signIn, DriveIssue.permission, is LinkIssue, is DriveNotebookIssue:
+            syncState[id] = .needsAccess(error.localizedDescription)
+        default:
             let code = (error as NSError).code
-            if error is LinkIssue || ((error as NSError).domain == NSCocoaErrorDomain &&
-                [NSFileReadNoPermissionError, NSFileWriteNoPermissionError, NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(code)) {
+            if (error as NSError).domain == NSCocoaErrorDomain &&
+                [NSFileReadNoPermissionError, NSFileWriteNoPermissionError, NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(code) {
                 syncState[id] = .needsAccess(error.localizedDescription)
             } else {
                 syncState[id] = .waiting(error.localizedDescription)
@@ -386,6 +420,132 @@ extension Library {
                 retrySeconds[id] = delay
                 scheduleSync(id, after: delay)
             }
+        }
+    }
+}
+
+extension Library {
+    private func notebookOutboxURL(_ id: UUID) -> URL {
+        directory.appending(path: id.uuidString + ".notebook-outbox")
+    }
+
+    func enableDriveNotebook(_ id: UUID) async throws {
+        guard let account = try await googleDrive.account() else { throw DriveNotebookIssue.signIn }
+        try enableDriveNotebook(id, accountID: account.permissionId)
+    }
+
+    func enableDriveNotebook(_ id: UUID, accountID: String) throws {
+        guard var book = books.first(where: { $0.id == id }), book.canSyncNotebook else { throw DriveNotebookIssue.unsupported }
+        if let current = book.notebookDrive {
+            guard current.accountID == accountID else { throw DriveIssue.signIn }
+            setAutomatic(true, for: id)
+        } else {
+            book.notebookDrive = NotebookDriveLink(accountID: accountID)
+            try store(book)
+            scheduleSync(id)
+        }
+    }
+
+    private func pendingNotebook(_ id: UUID, after saved: Int, through revision: Int) throws -> PendingNotebookSave? {
+        let url = notebookOutboxURL(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let record = try PropertyListDecoder().decode(PendingNotebookSave.self, from: Data(contentsOf: url))
+        return (saved < record.revision && record.revision <= revision) ? record : nil
+    }
+
+    private func syncNotebook(_ snapshot: Book) async {
+        let id = snapshot.id
+        guard var link = snapshot.notebookDrive, link.hasChanges else { return }
+        scheduled.removeValue(forKey: id)?.cancel()
+        syncState[id] = .saving
+        do {
+            let record: PendingNotebookSave
+            if let pending = try pendingNotebook(id, after: link.savedRevision, through: link.revision) {
+                record = pending
+            } else {
+                record = try await DriveNotebookDocument.makeSave(snapshot, revision: link.revision)
+                guard let current = books.first(where: { $0.id == id }) else { return }
+                try store(current)
+                try PropertyListEncoder().encode(record).write(to: notebookOutboxURL(id), options: .atomic)
+            }
+
+            let fileID: String
+            if let existing = link.fileID { fileID = existing }
+            else {
+                fileID = try await driveNotebooks.reserveNotebookID(accountID: link.accountID)
+                // Keep the reserved Drive ID on disk before trying to create the item.
+                guard var current = books.first(where: { $0.id == id }) else { return }
+                current.notebookDrive?.fileID = fileID
+                try store(current)
+                link.fileID = fileID
+            }
+            try await driveNotebooks.saveNotebook(record, notebookID: id, link: link, fileID: fileID)
+            guard var current = books.first(where: { $0.id == id }) else { return }
+            current.notebookDrive?.baseline = LinkedPDF.digest(record.data)
+            current.notebookDrive?.savedRevision = record.revision
+            try store(current)
+            try? FileManager.default.removeItem(at: notebookOutboxURL(id))
+            syncState[id] = nil
+            retrySeconds[id] = nil
+            scheduleSync(id)
+        } catch { reportSyncIssue(error, id: id) }
+    }
+
+    func trackOpenNotebook(_ id: UUID, opening: Bool) {
+        let count = openNotebooks[id, default: 0] + (opening ? 1 : -1)
+        openNotebooks[id] = count > 0 ? count : nil
+    }
+
+    func openDriveNotebook(_ file: DriveNotebookFile, accountID: String,
+                           asCopy: Bool = false, refreshOnly: Bool = false) async throws -> UUID {
+        guard let id = file.notebookID else { throw DriveNotebookIssue.invalid }
+        if !asCopy, let existing = books.first(where: { $0.id == id }) {
+            guard let link = existing.notebookDrive, link.accountID == accountID, link.fileID == file.id else {
+                throw DriveNotebookIssue.localID
+            }
+            if link.hasChanges || syncState[id] == .saving || openNotebooks[id] != nil { return id }
+            if let checksum = file.sha256Checksum, let baseline = link.baseline, DriveFiles.hex(baseline) == checksum.lowercased() { return id }
+        }
+        let bytes = try await driveNotebooks.downloadNotebook(file: file, accountID: accountID)
+        let document = try await DriveNotebookDocument.read(bytes, expected: id)
+        var book = document.book()
+        if asCopy {
+            book.id = UUID()
+            book.title += " (Drive copy)"
+        } else {
+            let baseline = LinkedPDF.digest(bytes)
+            if let current = books.first(where: { $0.id == id }) {
+                guard var link = current.notebookDrive, link.accountID == accountID, link.fileID == file.id else {
+                    throw DriveNotebookIssue.localID
+                }
+                guard !link.hasChanges, syncState[id] != .saving, openNotebooks[id] == nil else { return id }
+                link.baseline = baseline
+                book.notebookDrive = link
+                book.scrolling = current.scrolling
+                try store(book)
+                return id
+            }
+            if refreshOnly { return id }
+            book.notebookDrive = NotebookDriveLink(accountID: accountID, fileID: file.id, baseline: baseline, revision: 0)
+        }
+        try write(book)
+        books.insert(book, at: 0)
+        return book.id
+    }
+
+    func refreshDriveNotebooks() async {
+        guard !refreshingNotebooks, books.contains(where: { $0.notebookDrive != nil }) else { return }
+        refreshingNotebooks = true
+        defer { refreshingNotebooks = false }
+        guard let account = try? await googleDrive.account(),
+              let files = try? await googleDrive.listNotebooks(accountID: account.permissionId) else { return }
+        await refreshDriveNotebooks(files, accountID: account.permissionId)
+    }
+
+    func refreshDriveNotebooks(_ files: [DriveNotebookFile], accountID: String) async {
+        let known = Set(books.compactMap { $0.notebookDrive?.accountID == accountID ? $0.notebookDrive?.fileID : nil })
+        for file in files where known.contains(file.id) {
+            _ = try? await openDriveNotebook(file, accountID: accountID, refreshOnly: true)
         }
     }
 }
