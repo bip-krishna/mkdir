@@ -184,7 +184,10 @@ struct Editor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(scrollMode == .endless ? "Sections" : "Pages").font(FolioStyle.display(22))
+                    Text(scrollMode == .endless ? "Sections" : "Pages")
+                        .font(FolioStyle.display(22))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Spacer()
                     Image(systemName: "rectangle.stack").font(.callout)
                 }.padding(.horizontal, 4)
@@ -341,7 +344,7 @@ struct Editor: View {
                         max(0, frame.minY - focus, focus - frame.maxY)
                     }
                     let nearest = frames.min { distance($0.value) < distance($1.value) }
-                    if let index = nearest?.key, index < sheetCount { pageIndex = index }
+                    if let index = nearest?.key, index < sheetCount, index != pageIndex { pageIndex = index }
                     if scrollMode == .endless, let last = frames[sheetCount - 1],
                        last.maxY <= area.size.height * 1.35 {
                         unfilledPaper.append(Leaf(stock: sheet(at: sheetCount - 1).stock))

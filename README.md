@@ -35,7 +35,9 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 Folio uses PencilKit for live ink on iPad and iPhone. **Monoline** starts with an even width. Choose **Pen** or **Fountain** in the brush options for a pressure-sensitive line. The notebook keeps the original stroke curve and tip as you change pages, zoom, or reopen the app. Linked PDFs include an editable ink path and the stroke’s rendered appearance.
 
-On iPad, turn on **Page settings → Write with Apple Pencil** to write with the Pencil and scroll with one finger. At the bottom of a page, swipe up again to turn to the next page. Swipe down at the top to go back. Folio also enables this behavior when **Only Draw with Apple Pencil** is on in iPad Settings.
+On iPad, turn on **Page settings → Write with Apple Pencil** to write with the Pencil and scroll with one finger. Folio also respects **Only Draw with Apple Pencil** in iPad Settings. **Continuous** is the default for Pencil-only writing unless you choose a different scrolling mode.
+
+Under **Page settings → Scrolling**, choose **Continuous** to scroll directly between existing pages or **Page by page** to use page buttons and thumbnails. **Endless paper** extends a notebook as you scroll, with no gaps between sections. Folio saves the extra area once you edit it and exports the saved sections as PDF pages. A stroke that crosses a section boundary can be clipped. Existing PDFs offer Continuous and Page by page. [See Endless paper on iPad](docs/screenshots/ipad-endless-paper.png)
 
 The pen and highlighter keep independent colors and widths. Tap a swatch or width dot for a quick change. The **+** color well opens the system color picker, and each brush remembers its most recent custom color. Open the brush options for the full palette and width slider. The floating pill uses Liquid Glass on iPadOS 26 and later. [iPad brush options](docs/screenshots/ipad-brush-options.png)
 
@@ -66,6 +68,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible after reopening, a finger can scroll and turn a page with Pen selected, and the circular toolkit changes tools, colors, and widths. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
+The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible after reopening, one finger can scroll across a page boundary with Pen selected, Endless paper saves edited sections, and the circular toolkit changes tools, colors, and widths. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
 A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.
