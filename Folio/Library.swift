@@ -36,6 +36,7 @@ struct Book: Identifiable, Codable {
     var cover: Cover
     var pages: [Leaf]
     var modified = Date()
+    var link: PDFLink?
 }
 
 @MainActor @Observable
@@ -45,6 +46,9 @@ final class Library {
     var problem: String?
     private var pending: [UUID: Task<Void, Never>] = [:]
     private var dirty: Set<UUID> = []
+    private var scheduled: [UUID: Task<Void, Never>] = [:]
+    private var retrySeconds: [UUID: Int] = [:]
+    private(set) var syncState: [UUID: PDFSyncState] = [:]
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "Folio/Books")) {
         self.directory = directory
@@ -61,6 +65,7 @@ final class Library {
                 } catch { problem = "Couldn’t read \(file.lastPathComponent). Its file is still in your library." }
             }
             books.sort { $0.modified > $1.modified }
+            resumeLinkedSaves()
         } catch { problem = error.localizedDescription }
     }
 
@@ -95,9 +100,12 @@ final class Library {
     func update(_ book: Book) {
         guard let index = books.firstIndex(where: { $0.id == book.id }) else { return }
         var updated = book
+        updated.link = books[index].link
+        updated.link?.revision += 1
         updated.modified = Date()
         books[index] = updated
         dirty.insert(book.id)
+        scheduleSync(book.id)
         pending[book.id]?.cancel()
         pending[book.id] = Task {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
@@ -109,17 +117,20 @@ final class Library {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, var book = books.first(where: { $0.id == id }) else { return }
         book.title = name
-        update(book)
-        flush(id)
+        book.modified = Date()
+        do { try store(book) } catch { problem = error.localizedDescription }
     }
 
     func delete(_ id: UUID) {
-        guard books.contains(where: { $0.id == id }) else { return }
+        guard books.contains(where: { $0.id == id }), canChangeLink(id) else { return }
         do {
             try FileManager.default.removeItem(at: directory.appending(path: id.uuidString + ".json"))
             pending.removeValue(forKey: id)?.cancel()
             dirty.remove(id)
             books.removeAll { $0.id == id }
+            cancelScheduled(id)
+            syncState[id] = nil
+            try removeLinkFiles(id)
             let background = sourceURL(for: id)
             if FileManager.default.fileExists(atPath: background.path) { try FileManager.default.removeItem(at: background) }
         } catch { problem = error.localizedDescription }
@@ -135,5 +146,184 @@ final class Library {
 
     private func write(_ book: Book) throws {
         try JSONEncoder().encode(book).write(to: directory.appending(path: book.id.uuidString + ".json"), options: .atomic)
+    }
+}
+
+enum PDFSyncState: Equatable {
+    case saving, conflict, needsAccess(String), waiting(String)
+}
+
+// The exact bytes in this record are replayable if the provider accepted a save
+// just before Folio quit. A freshly encoded PDF can have a different digest.
+struct PendingPDFSave: Codable {
+    let revision: Int
+    let data: Data
+}
+
+extension Library {
+    private func store(_ book: Book) throws {
+        try write(book)
+        if let i = books.firstIndex(where: { $0.id == book.id }) { books[i] = book }
+        dirty.remove(book.id)
+    }
+
+    private func originalURL(_ id: UUID) -> URL { directory.appending(path: id.uuidString + ".original.pdf") }
+    private func outboxURL(_ id: UUID) -> URL { directory.appending(path: id.uuidString + ".outbox") }
+
+    private func removeLinkFiles(_ id: UUID) throws {
+        for url in [originalURL(id), outboxURL(id)] where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func canChangeLink(_ id: UUID) -> Bool {
+        guard syncState[id] == .saving else { return true }
+        problem = "A PDF save is in progress. Try again when it finishes."
+        return false
+    }
+
+    @concurrent private static func prepareLinked(_ bytes: Data, title: String) async throws -> ImportedPDF {
+        _ = try LinkedPDFRendering.editableDocument(bytes)
+        return try PDFExchange.decode(bytes, title: title)
+    }
+
+    func openLinked(_ url: URL) async throws -> UUID {
+        let selected = try await LinkedPDF.open(url)
+        let imported = try await Self.prepareLinked(selected.data, title: url.deletingPathExtension().lastPathComponent)
+        // Recheck after suspension, including when two windows pick the same file.
+        for book in books {
+            if let link = book.link, let previous = try? LinkedPDF.resolve(link),
+               previous.url.standardizedFileURL == url.standardizedFileURL {
+                try renewAccess(book.id, selected: selected.link)
+                return book.id
+            }
+        }
+        var book = imported.book
+        book.link = selected.link
+        try selected.data.write(to: originalURL(book.id), options: .atomic)
+        do { try importPDF(ImportedPDF(book: book, data: imported.data)) }
+        catch { try? FileManager.default.removeItem(at: originalURL(book.id)); throw error }
+        return book.id
+    }
+
+    func reconnect(_ id: UUID, to url: URL) async throws {
+        let selected = try await LinkedPDF.open(url)
+        try renewAccess(id, selected: selected.link)
+    }
+
+    private func renewAccess(_ id: UUID, selected: PDFLink) throws {
+        guard var book = books.first(where: { $0.id == id }), var link = book.link else { throw LinkIssue.reconnect }
+        guard canChangeLink(id) else { return }
+        if link.baseline != selected.baseline {
+            let record = try pendingSave(for: book)
+            guard let record, LinkedPDF.digest(record.data) == selected.baseline else { throw LinkIssue.changed }
+        }
+        link.bookmark = selected.bookmark
+        link.filename = selected.filename
+        book.link = link
+        try store(book)
+        syncState[id] = nil
+        scheduleSync(id)
+    }
+
+    func setAutomatic(_ enabled: Bool, for id: UUID) {
+        guard var book = books.first(where: { $0.id == id }), book.link != nil else { return }
+        book.link?.automatic = enabled
+        do {
+            try store(book)
+            cancelScheduled(id)
+            if enabled { scheduleSync(id) }
+        } catch { problem = error.localizedDescription }
+    }
+
+    func unlink(_ id: UUID) {
+        guard var book = books.first(where: { $0.id == id }), canChangeLink(id) else { return }
+        book.link = nil
+        do {
+            try store(book)
+            cancelScheduled(id)
+            syncState[id] = nil
+            try removeLinkFiles(id)
+        } catch { problem = error.localizedDescription }
+    }
+
+    func resumeLinkedSaves() {
+        for book in books where book.link?.hasChanges == true {
+            if case .waiting = syncState[book.id] { cancelScheduled(book.id) }
+            scheduleSync(book.id)
+        }
+    }
+
+    private func cancelScheduled(_ id: UUID) {
+        scheduled.removeValue(forKey: id)?.cancel()
+        retrySeconds[id] = nil
+    }
+
+    private func scheduleSync(_ id: UUID, after seconds: Int = 2) {
+        guard scheduled[id] == nil, let link = books.first(where: { $0.id == id })?.link,
+              link.automatic, link.hasChanges else { return }
+        switch syncState[id] {
+        case .saving, .conflict, .needsAccess: return
+        default: break
+        }
+        scheduled[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            self?.scheduled[id] = nil
+            await self?.syncNow(id)
+        }
+    }
+
+    private func pendingSave(for book: Book) throws -> PendingPDFSave? {
+        let url = outboxURL(book.id)
+        guard let link = book.link, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let record = try PropertyListDecoder().decode(PendingPDFSave.self, from: Data(contentsOf: url))
+        return record.revision > link.savedRevision && record.revision <= link.revision ? record : nil
+    }
+
+    func syncNow(_ id: UUID) async {
+        guard syncState[id] != .saving, let snapshot = books.first(where: { $0.id == id }),
+              let link = snapshot.link, link.hasChanges else { return }
+        scheduled.removeValue(forKey: id)?.cancel()
+        syncState[id] = .saving
+        do {
+            let record: PendingPDFSave
+            if let existing = try pendingSave(for: snapshot) { record = existing }
+            else {
+                let bytes = try await LinkedPDFRendering.render(snapshot, original: originalURL(id))
+                record = PendingPDFSave(revision: link.revision, data: bytes)
+                // Make the local revision durable before any write to the provider.
+                guard let current = books.first(where: { $0.id == id }) else { return }
+                try store(current)
+                let encoder = PropertyListEncoder()
+                encoder.outputFormat = .binary
+                try encoder.encode(record).write(to: outboxURL(id), options: .atomic)
+            }
+            let digest = LinkedPDF.digest(record.data)
+            let bookmark = try await LinkedPDF.write(record.data, digest: digest, to: link)
+            guard var current = books.first(where: { $0.id == id }) else { return }
+            current.link?.bookmark = bookmark
+            current.link?.baseline = digest
+            current.link?.savedRevision = record.revision
+            current.link?.lastSave = Date()
+            try store(current)
+            try FileManager.default.removeItem(at: outboxURL(id))
+            syncState[id] = nil
+            retrySeconds[id] = nil
+            if record.revision < link.revision {
+                await syncNow(id)
+            } else { scheduleSync(id) }
+        } catch LinkIssue.changed { syncState[id] = .conflict }
+        catch {
+            let code = (error as NSError).code
+            if error is LinkIssue || ((error as NSError).domain == NSCocoaErrorDomain &&
+                [NSFileReadNoPermissionError, NSFileWriteNoPermissionError, NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(code)) {
+                syncState[id] = .needsAccess(error.localizedDescription)
+            } else {
+                syncState[id] = .waiting(error.localizedDescription)
+                let delay = min(300, (retrySeconds[id] ?? 3) * 2)
+                retrySeconds[id] = delay
+                scheduleSync(id, after: delay)
+            }
+        }
     }
 }

@@ -18,7 +18,6 @@ struct PDFLink: Codable {
     var bookmark: Data
     var filename: String
     var baseline: Data
-    var attemptedDigest: Data?
     var revision = 0
     var savedRevision = 0
     var automatic = true
@@ -74,7 +73,7 @@ enum LinkedPDF {
             result = Result {
                 let current = digest(try Data(contentsOf: destination))
                 if current == newDigest { return }
-                guard current == link.baseline || current == link.attemptedDigest else { throw LinkIssue.changed }
+                guard current == link.baseline else { throw LinkIssue.changed }
                 guard try destination.resourceValues(forKeys: [.isWritableKey]).isWritable == true else { throw LinkIssue.readOnly }
                 try data.write(to: destination, options: .atomic)
             }

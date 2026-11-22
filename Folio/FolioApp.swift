@@ -17,7 +17,7 @@ struct FolioApp: App {
         WindowGroup {
             Shelf().environment(library).tint(.vermilion)
                 .onChange(of: phase) { _, new in
-                    if new != .active { library.flushAll() }
+                    if new == .active { library.resumeLinkedSaves() } else { library.flushAll() }
                 }
                 #if os(macOS)
                 .frame(minWidth: 540, minHeight: 440)
