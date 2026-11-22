@@ -39,7 +39,10 @@ struct Editor: View {
                         tools(labelled: proxy.size.width >= 850)
                         if tool == .text { textInstructions }
                         canvas
+                            .clipped()
+                            .contentShape(Rectangle())
                         pageControls(compact: proxy.size.width < 365)
+                            .zIndex(1)
                     }
                 }
             }
@@ -410,6 +413,7 @@ private struct EditorPaperButton: ButtonStyle {
         configuration.label
             .background(color, in: Capsule())
             .overlay { Capsule().strokeBorder(FolioStyle.ink.opacity(0.55), lineWidth: 1) }
+            .contentShape(Capsule())
             .shadow(color: FolioStyle.ink.opacity(configuration.isPressed ? 0 : 0.14), radius: 0, y: 1.5)
             .offset(y: configuration.isPressed ? 1 : 0)
     }

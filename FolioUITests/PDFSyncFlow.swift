@@ -9,7 +9,7 @@ final class PDFSyncFlow: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["FOLIO_TEST_LIBRARY"] = UUID().uuidString
-        app.launch()
+        app.launchNotebookWindow()
         return app
     }
 
@@ -33,6 +33,7 @@ final class PDFSyncFlow: XCTestCase {
 
     #if os(macOS)
     func testLinkedEditSavesThroughSystemPicker() throws {
+        continueAfterFailure = false
         let file = URL.temporaryDirectory.appending(path: "Folio-UI-" + UUID().uuidString + ".pdf")
         var box = CGRect(x: 0, y: 0, width: 300, height: 500)
         let pdf = try XCTUnwrap(CGContext(file as CFURL, mediaBox: &box, nil))
@@ -43,10 +44,16 @@ final class PDFSyncFlow: XCTestCase {
         let app = launch()
         app.descendants(matching: .any)["openPDF"].firstMatch.click()
         app.menuItems["Link PDF for auto-save…"].click()
+        let panel = app.sheets["open-panel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 10))
         app.typeKey("g", modifierFlags: [.command, .shift])
-        app.typeText(file.path)
-        app.typeKey(.return, modifierFlags: [])
-        let open = app.buttons["Open"].firstMatch
+        let path = panel.textFields["PathTextField"]
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        path.typeKey("a", modifierFlags: .command)
+        path.enter(file.path)
+        XCTAssertEqual(path.value as? String, file.path)
+        path.typeKey(.return, modifierFlags: [])
+        let open = panel.buttons["Open"].firstMatch
         if open.waitForExistence(timeout: 3), open.isEnabled { open.click() }
         let edit = app.buttons["Text"]
         XCTAssertTrue(edit.waitForExistence(timeout: 12))

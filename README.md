@@ -50,6 +50,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-Xcode tests on an iPhone 18 Pro simulator and an 11-inch iPad Pro simulator create a notebook, type in two places, draw a stroke, undo and redo, add a page, and reopen the notebook to check both text and ink. Mac tests cover the native text view accepting keyboard input, PDF text placement, conflict detection, and recovery after a pending save. Physical Apple Pencil behavior still needs a device test.
+The Xcode UI suite creates a grid notebook from the Paper tray, verifies its saved paper, types in two places, draws a stroke, checks undo and redo, adds a page, and reopens the notebook. On Mac, another test opens a PDF through the system file picker and reads back the annotation after Folio saves. The unit tests cover text placement, file conflicts, and recovery after an interrupted save. Physical Apple Pencil behavior still needs a device test.
 
 A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.

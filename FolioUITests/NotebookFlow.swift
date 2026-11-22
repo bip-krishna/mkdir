@@ -6,7 +6,7 @@ final class NotebookFlow: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["FOLIO_TEST_LIBRARY"] = UUID().uuidString
-        app.launch()
+        app.launchNotebookWindow()
         let newButton = app.buttons["newNotebook"]
         XCTAssertTrue(newButton.waitForExistence(timeout: 12))
         newButton.activate()
@@ -52,7 +52,7 @@ final class NotebookFlow: XCTestCase {
         XCUIDevice.shared.press(.home)
         #endif
         app.terminate()
-        app.launch()
+        app.launchNotebookWindow()
         let book = app.descendants(matching: .any)["book-field studies"].firstMatch
         XCTAssertTrue(book.waitForExistence(timeout: 10))
         book.activate()
@@ -89,6 +89,18 @@ extension XCUIElement {
 }
 
 extension XCUIApplication {
+    @MainActor func launchNotebookWindow() {
+        launch()
+        #if os(macOS)
+        // AppKit can restore a running app with all of its windows closed.
+        let window = windows.firstMatch
+        if !window.waitForExistence(timeout: 3) {
+            typeKey("n", modifierFlags: .command)
+            XCTAssertTrue(window.waitForExistence(timeout: 8), "Folio should open a notebook window with Command-N.")
+        }
+        #endif
+    }
+
     @MainActor func placeText(x: CGFloat, y: CGFloat) {
         let surface = descendants(matching: .any)["textCanvas"].firstMatch
         XCTAssertTrue(surface.waitForExistence(timeout: 5))
