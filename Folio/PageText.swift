@@ -8,6 +8,8 @@ struct PageText: Identifiable, Codable, Equatable {
 }
 
 extension Leaf {
+    var textInk: CGColor { stock == .midnight && pdfPage == nil ? CGColor(gray: 0.96, alpha: 1) : Pigment.graphite.color }
+
     var textMargin: CGFloat { min(40, min(size.width, size.height) * 0.08) }
 
     var allText: [PageText] {

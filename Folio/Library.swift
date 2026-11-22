@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum Stock: String, CaseIterable, Codable, Identifiable {
-    case plain, ruled, grid, dots
+    case plain, ruled, grid, dots, midnight
     var id: Self { self }
-    var label: String { rawValue.capitalized }
+    var label: String { self == .midnight ? "Midnight dots" : rawValue.capitalized }
 }
 
 enum Cover: String, CaseIterable, Codable, Identifiable {

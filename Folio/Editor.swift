@@ -280,7 +280,7 @@ struct Editor: View {
         let block = page.allText.first { $0.id == selected.id } ?? selected
         let area = page.textArea(for: block)
         let used = page.occupiedArea(for: block)
-        return InlineTextInput(value: block.text, scale: scale, accept: { value in
+        return InlineTextInput(value: block.text, scale: scale, ink: page.textInk, accept: { value in
             let fits = Paper.fits(value, in: area)
             textIsFull = !fits
             return fits

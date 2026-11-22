@@ -18,4 +18,16 @@ final class PaperTests: XCTestCase {
         XCTAssertEqual(page.text, "Earlier note")
         XCTAssertNil(page.ink)
     }
+
+    func testMidnightPaperKeepsTextLegibleAndPDFPagesUseDarkText() throws {
+        let page = Leaf(stock: .midnight, text: "Night notes")
+        let restored = try JSONDecoder().decode(Leaf.self, from: JSONEncoder().encode(page))
+        XCTAssertEqual(restored.stock, .midnight)
+        let gray = try XCTUnwrap(CGColorSpace(name: CGColorSpace.linearGray))
+        func luminance(_ page: Leaf) throws -> CGFloat {
+            try XCTUnwrap(page.textInk.converted(to: gray, intent: .defaultIntent, options: nil)?.components?.first)
+        }
+        XCTAssertGreaterThan(try luminance(restored), 0.8)
+        XCTAssertLessThan(try luminance(Leaf(stock: .midnight, pdfPage: 1)), 0.2)
+    }
 }

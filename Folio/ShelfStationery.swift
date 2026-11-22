@@ -33,6 +33,7 @@ private struct PaperSwatch: View {
         case .ruled: FolioStyle.blush
         case .grid: FolioStyle.mint
         case .dots: FolioStyle.lavender
+        case .midnight: FolioStyle.sky
         }
     }
 
@@ -40,7 +41,7 @@ private struct PaperSwatch: View {
         ZStack {
             RoundedRectangle(cornerRadius: 9).fill(color)
             Canvas { context, size in
-                let stroke = GraphicsContext.Shading.color(FolioStyle.muted.opacity(0.56))
+                let stroke = GraphicsContext.Shading.color(stock == .midnight ? FolioStyle.sky : FolioStyle.muted.opacity(0.56))
                 var lines = Path()
                 if stock == .ruled || stock == .grid {
                     for y in stride(from: 5.0, to: size.height, by: 5) {
@@ -54,7 +55,7 @@ private struct PaperSwatch: View {
                         lines.addLine(to: CGPoint(x: x, y: size.height))
                     }
                 }
-                if stock == .dots {
+                if stock == .dots || stock == .midnight {
                     for x in stride(from: 4.0, to: size.width, by: 5) {
                         for y in stride(from: 4.0, to: size.height, by: 5) {
                             lines.addEllipse(in: CGRect(x: x, y: y, width: 1.1, height: 1.1))
@@ -64,7 +65,7 @@ private struct PaperSwatch: View {
                 } else { context.stroke(lines, with: stroke, lineWidth: 0.65) }
             }
             .frame(width: 30, height: 29)
-            .background(FolioStyle.sheet)
+            .background(stock == .midnight ? FolioStyle.ink : FolioStyle.sheet)
             .overlay { Rectangle().strokeBorder(FolioStyle.ink.opacity(0.62), lineWidth: 0.8) }
             .overlay(alignment: .top) {
                 FolioTape().fill(color).frame(width: 13, height: 5)

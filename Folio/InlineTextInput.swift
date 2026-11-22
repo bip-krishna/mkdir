@@ -6,6 +6,7 @@ import SwiftUI
 struct InlineTextInput: UIViewRepresentable {
     let value: String
     let scale: CGFloat
+    var ink: CGColor = Pigment.graphite.color
     let accept: (String) -> Bool
     let changed: (String) -> Void
 
@@ -31,13 +32,14 @@ struct InlineTextInput: UIViewRepresentable {
         input.isScrollEnabled = false
         input.textContainerInset = .zero
         input.textContainer.lineFragmentPadding = 0
-        input.textColor = UIColor(cgColor: Pigment.graphite.color)
         input.accessibilityIdentifier = "inlineText"
         input.accessibilityLabel = "Text on page"
         return input
     }
     func updateUIView(_ view: Input, context: Context) {
         context.coordinator.parent = self
+        view.textColor = UIColor(cgColor: ink)
+        view.tintColor = view.textColor
         view.font = UIFont(name: "Georgia", size: 17 * scale)
         if view.text != value && view.markedTextRange == nil { view.text = value }
     }
@@ -46,6 +48,7 @@ struct InlineTextInput: UIViewRepresentable {
 struct InlineTextInput: NSViewRepresentable {
     let value: String
     let scale: CGFloat
+    var ink: CGColor = Pigment.graphite.color
     let accept: (String) -> Bool
     let changed: (String) -> Void
 
@@ -76,14 +79,14 @@ struct InlineTextInput: NSViewRepresentable {
         input.textContainerInset = .zero
         input.textContainer?.lineFragmentPadding = 0
         input.textContainer?.widthTracksTextView = true
-        input.textColor = NSColor(cgColor: Pigment.graphite.color)
-        input.insertionPointColor = .black
         input.setAccessibilityIdentifier("inlineText")
         input.setAccessibilityLabel("Text on page")
         return input
     }
     func updateNSView(_ view: Input, context: Context) {
         context.coordinator.parent = self
+        view.textColor = NSColor(cgColor: ink)
+        view.insertionPointColor = view.textColor ?? .textColor
         view.font = NSFont(name: "Georgia", size: 17 * scale)
         if view.string != value && !view.hasMarkedText() { view.string = value }
     }

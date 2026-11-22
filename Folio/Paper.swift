@@ -59,11 +59,11 @@ struct Mark: Codable, Identifiable {
 }
 
 enum Paper {
-    static func textSetter(_ text: String) -> CTFramesetter {
+    static func textSetter(_ text: String, color: CGColor = Pigment.graphite.color) -> CTFramesetter {
         let font = CTFontCreateWithName("Georgia" as CFString, 17, nil)
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): Pigment.graphite.color
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
         ]
         let value = NSAttributedString(string: text, attributes: attrs)
         return CTFramesetterCreateWithAttributedString(value)
@@ -86,9 +86,12 @@ enum Paper {
         defer { ctx.restoreGState() }
         let size = page.size, rect = CGRect(origin: .zero, size: size)
         ctx.clip(to: rect)
-        ctx.setFillColor(CGColor(srgbRed: 0.995, green: 0.984, blue: 0.949, alpha: 1))
+        let dark = page.stock == .midnight && page.pdfPage == nil
+        ctx.setFillColor(dark ? CGColor(srgbRed: 0.065, green: 0.067, blue: 0.085, alpha: 1)
+                              : CGColor(srgbRed: 0.995, green: 0.984, blue: 0.949, alpha: 1))
         ctx.fill(rect)
-        let rule = CGColor(srgbRed: 0.58, green: 0.59, blue: 0.54, alpha: 0.40)
+        let rule = dark ? CGColor(srgbRed: 0.38, green: 0.42, blue: 0.53, alpha: 0.8)
+                        : CGColor(srgbRed: 0.58, green: 0.59, blue: 0.54, alpha: 0.40)
         ctx.setStrokeColor(rule)
         ctx.setFillColor(rule)
         ctx.setLineWidth(0.65)
@@ -103,7 +106,7 @@ enum Paper {
                 }
             }
             ctx.strokePath()
-        } else if page.stock == .dots {
+        } else if page.stock == .dots || dark {
             for y in stride(from: 20, to: size.height, by: 20) {
                 for x in stride(from: 20, to: size.width, by: 20) { ctx.fillEllipse(in: CGRect(x: x, y: y, width: 1.7, height: 1.7)) }
             }
@@ -127,19 +130,19 @@ enum Paper {
             for block in blocks {
                 let area = page.textArea(for: block)
                 let box = CGRect(x: area.minX, y: size.height - area.maxY, width: area.width, height: area.height)
-                let frame = CTFramesetterCreateFrame(textSetter(block.text), CFRange(), CGPath(rect: box, transform: nil), nil)
+                let frame = CTFramesetterCreateFrame(textSetter(block.text, color: page.textInk), CFRange(), CGPath(rect: box, transform: nil), nil)
                 CTFrameDraw(frame, ctx)
             }
             ctx.restoreGState()
         }
-        for mark in page.ink ?? [] { draw(mark, in: ctx) }
+        for mark in page.ink ?? [] { draw(mark, in: ctx, onDarkPaper: dark) }
     }
 
-    static func draw(_ mark: Mark, in ctx: CGContext) {
+    static func draw(_ mark: Mark, in ctx: CGContext, onDarkPaper: Bool = false) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let color = mark.highlighted ? CGColor(srgbRed: 1, green: 0.79, blue: 0.16, alpha: 0.43) : mark.pigment.color
-        if mark.highlighted { ctx.setBlendMode(.multiply) }
+        if mark.highlighted && !onDarkPaper { ctx.setBlendMode(.multiply) }
         ctx.setStrokeColor(color)
         ctx.setFillColor(color)
         ctx.setLineCap(.round)
@@ -169,10 +172,10 @@ struct PagePreview: View {
                     Canvas { canvas, size in
                         canvas.withCGContext { ctx in
                             ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
-                            Paper.draw(draft, in: ctx)
+                            Paper.draw(draft, in: ctx, onDarkPaper: page.stock == .midnight)
                         }
                     }
-                    .blendMode(draft.highlighted ? .multiply : .normal)
+                    .blendMode(draft.highlighted && page.stock != .midnight ? .multiply : .normal)
                     .allowsHitTesting(false)
                 }
             }
