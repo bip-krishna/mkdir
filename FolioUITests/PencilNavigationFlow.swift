@@ -21,6 +21,45 @@ final class PencilNavigationFlow: XCTestCase {
         return app
     }
 
+    func testCircularToolkitSelectsToolsColorsAndWidths() throws {
+        let app = try notebook()
+        func openWheel() {
+            let toolkit = app.buttons["Pencil toolkit"]
+            XCTAssertTrue(toolkit.waitForExistence(timeout: 5))
+            toolkit.tap()
+            XCTAssertTrue(app.buttons["wheel-Pen"].waitForExistence(timeout: 5))
+        }
+
+        // Use the same contextual toolkit that the Pencil interaction presents.
+        // Take its gallery screenshot over a real stroke made in this notebook.
+        let paper = app.descendants(matching: .any)["pageCanvas"].firstMatch
+        let start = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.25))
+        let end = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.31))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        openWheel()
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Circular Pencil toolkit"
+        capture.lifetime = .keepAlways
+        add(capture)
+        app.buttons["wheel-Highlight"].tap()
+        XCTAssertTrue(app.buttons["Highlight"].isSelected)
+        openWheel()
+        app.buttons["wheel-Ink color"].tap()
+        app.buttons["wheel-Rose"].tap()
+        XCTAssertTrue((app.buttons["brushOptions"].value as? String)?.contains("Rose") == true)
+        openWheel()
+        app.buttons["wheel-Stroke width"].tap()
+        app.buttons["wheel-Broad"].tap()
+        XCTAssertTrue((app.buttons["brushOptions"].value as? String)?.contains("28") == true)
+        openWheel()
+        app.buttons["wheel-Stroke width"].tap()
+        app.buttons["wheel-Brush options"].tap()
+        XCTAssertTrue(app.buttons["inkWidth-broad"].isSelected)
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.buttons["wheel-Pen"].exists)
+        XCTAssertEqual(paper.label, "Drawing surface, 1 stroke")
+    }
+
     func testFingerPansZoomedPaperAndTurnsPagesWithPenSelected() throws {
         let app = try notebook()
         app.buttons["Page settings"].tap()

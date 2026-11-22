@@ -11,6 +11,7 @@ struct Editor: View {
     @State private var exporting = false
     @State private var pageIndex = 0
     @State private var tool = Tool.pen
+    @State private var pencilPalette: PencilPaletteRequest?
     private var inkPreferences = InkPreferences()
     #if os(iOS)
     @AppStorage("pencilOnlyWriting") private var pencilOnlyWriting = false
@@ -67,7 +68,7 @@ struct Editor: View {
                         canvas
                             .clipped()
                             .contentShape(Rectangle())
-                            .folioPencilShortcuts(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip)
+                            .folioPencilShortcuts(request: $pencilPalette, tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip)
                         pageControls(compact: proxy.size.width < 365)
                             .zIndex(1)
                     }
@@ -302,7 +303,7 @@ struct Editor: View {
                     .padding(14).frame(minWidth: area.size.width)
                     #if os(iOS)
                     .background {
-                        if pencilWriting && tool != .text {
+                        if pencilWriting && tool != .text && tool != .hand {
                             PencilPagePan { direction in
                                 let next = pageIndex + direction
                                 guard book.pages.indices.contains(next) else { return false }
@@ -317,7 +318,7 @@ struct Editor: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         EditorToolPill(tool: $tool, pigment: pigment, nib: nib, penTip: inkPreferences.penTip,
-                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil, pencilSetting: pencilSetting)
+                                       zoom: $zoom, stock: paperStock, isPDF: page.pdfPage != nil, pencilSetting: pencilSetting, pencilPalette: $pencilPalette)
                         if tool == .text { textInstructions }
                         if tool == .lasso { selectionControls }
                     }

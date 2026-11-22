@@ -9,6 +9,7 @@ struct EditorToolPill: View {
     @Binding var stock: Stock
     let isPDF: Bool
     let pencilSetting: Binding<Bool>?
+    @Binding var pencilPalette: PencilPaletteRequest?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showsInspector = false
@@ -130,6 +131,21 @@ struct EditorToolPill: View {
                 .accessibilityIdentifier("brushOptions")
                 .help(tool.brushName + " options")
             }
+
+            #if os(iOS)
+            if pencilSetting != nil {
+                Button {
+                    pencilPalette = PencilPaletteRequest(kind: .tools, anchor: .center)
+                } label: {
+                    Image(systemName: "circle.hexagongrid")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Pencil toolkit")
+                .help("Open the circular Pencil toolkit")
+            }
+            #endif
 
             Menu {
                 #if os(iOS)

@@ -2,11 +2,11 @@ import SwiftUI
 
 extension View {
     @ViewBuilder
-    func folioPencilShortcuts(tool: Binding<Tool>, pigment: Binding<Pigment>,
+    func folioPencilShortcuts(request: Binding<PencilPaletteRequest?>, tool: Binding<Tool>, pigment: Binding<Pigment>,
                               nib: Binding<CGFloat>, penTip: Binding<InkPenTip>) -> some View {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .pad {
-            modifier(PencilShortcuts(tool: tool, pigment: pigment, nib: nib, penTip: penTip))
+            modifier(PencilShortcuts(request: request, tool: tool, pigment: pigment, nib: nib, penTip: penTip))
         } else {
             self
         }
@@ -16,8 +16,10 @@ extension View {
     }
 }
 
-#if os(iOS)
-import UIKit
+struct PencilPaletteRequest {
+    let kind: PencilPalette
+    let anchor: UnitPoint
+}
 
 enum PencilPalette: String, Identifiable {
     case tools = "Pencil tools"
@@ -26,6 +28,9 @@ enum PencilPalette: String, Identifiable {
 
     var id: Self { self }
 }
+
+#if os(iOS)
+import UIKit
 
 enum PencilCommand: Equatable {
     case select(Tool)
@@ -52,28 +57,38 @@ enum PencilCommand: Equatable {
 }
 
 private struct PencilShortcuts: ViewModifier {
+    @Binding var request: PencilPaletteRequest?
     @Binding var tool: Tool
     @Binding var pigment: Pigment
     @Binding var nib: CGFloat
     @Binding var penTip: InkPenTip
     @State private var previousTool: Tool?
-    @State private var palette: PencilPalette?
-    @State private var anchor = UnitPoint.top
+    private var anchor: UnitPoint { request?.anchor ?? .center }
+
+    private var inspector: Binding<PencilPalette?> {
+        Binding(get: { request?.kind == .tools ? nil : request?.kind }, set: { value in
+            if value == nil, request?.kind != .tools { request = nil }
+        })
+    }
+
+    private func toggle(_ requested: PencilPalette, at point: UnitPoint) {
+        request = request?.kind == requested ? nil : PencilPaletteRequest(kind: requested, anchor: point)
+    }
 
     func body(content: Content) -> some View {
         content
+            .accessibilityHidden(request?.kind == .tools)
             .background {
                 PencilReceiver { preference, point in
                     switch PencilCommand(preference: preference, tool: tool, previous: previousTool) {
                     case .select(let next):
-                        palette = nil
+                        request = nil
                         tool = next
                         if UIAccessibility.isVoiceOverRunning {
                             UIAccessibility.post(notification: .announcement, argument: "\(next.rawValue.capitalized) tool")
                         }
                     case .palette(let requested):
-                        anchor = point
-                        palette = palette == requested ? nil : requested
+                        toggle(requested, at: point)
                     case .none:
                         break
                     }
@@ -81,7 +96,14 @@ private struct PencilShortcuts: ViewModifier {
                 .accessibilityHidden(true)
             }
             .onChange(of: tool) { old, _ in previousTool = old }
-            .popover(item: $palette, attachmentAnchor: .point(anchor)) { kind in
+            .overlay {
+                if request?.kind == .tools {
+                    PencilToolWheel(tool: $tool, pigment: $pigment, nib: $nib, penTip: penTip,
+                                    anchor: anchor, inspect: { request = PencilPaletteRequest(kind: $0, anchor: anchor) },
+                                    close: { request = nil })
+                }
+            }
+            .popover(item: inspector, attachmentAnchor: .point(anchor)) { kind in
                 PencilPaletteView(kind: kind, tool: $tool, pigment: $pigment, nib: $nib, penTip: $penTip)
                     .presentationCompactAdaptation(.popover)
             }
@@ -114,7 +136,7 @@ private struct PencilReceiver: UIViewRepresentable {
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-            perform?(UIPencilInteraction.preferredTapAction, .top)
+            perform?(UIPencilInteraction.preferredTapAction, .center)
         }
 
         @available(iOS 17.5, *)
@@ -129,7 +151,7 @@ private struct PencilReceiver: UIViewRepresentable {
         }
 
         private func anchor(for point: CGPoint?) -> UnitPoint {
-            guard let point, bounds.width > 0, bounds.height > 0, bounds.contains(point) else { return .top }
+            guard let point, bounds.width > 0, bounds.height > 0, bounds.contains(point) else { return .center }
             return UnitPoint(x: (point.x - bounds.minX) / bounds.width, y: (point.y - bounds.minY) / bounds.height)
         }
     }
@@ -142,42 +164,21 @@ private struct PencilPaletteView: View {
     @Binding var nib: CGFloat
     @Binding var penTip: InkPenTip
     @Environment(\.dismiss) private var dismiss
-    @State private var showsOptions = false
 
     var body: some View {
         let brush = tool.isInkTool ? tool : .pen
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(showsOptions || kind == .attributes ? brush.brushName + " options" : kind.rawValue)
+                Text(kind == .attributes ? brush.brushName + " options" : kind.rawValue)
                     .font(FolioStyle.display(22))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Done") { dismiss() }.foregroundStyle(FolioStyle.accent)
             }
-            if kind == .tools && !showsOptions {
-                HStack(spacing: 0) {
-                    ForEach(Tool.allCases, id: \.self) { item in toolButton(item) }
-                }
-                if tool.isInkTool {
-                    QuickInkStrip(tool: tool, pigment: $pigment, nib: $nib)
-                    Button {
-                        showsOptions = true
-                    } label: {
-                        HStack {
-                            Text(brush.brushName + " options")
-                            Spacer()
-                            Text(inkWidthLabel(nib)).foregroundStyle(FolioStyle.muted)
-                            Image(systemName: "chevron.forward").font(.caption2)
-                        }
-                        .frame(minHeight: 36)
-                    }
-                }
-            } else {
-                InkInspector(tool: brush, pigment: $pigment, nib: $nib, penTip: $penTip,
-                             colorsOnly: kind == .colors, pickedColor: {
-                    if kind == .colors { dismiss() }
-                })
-            }
+            InkInspector(tool: brush, pigment: $pigment, nib: $nib, penTip: $penTip,
+                         colorsOnly: kind == .colors, pickedColor: {
+                if kind == .colors { dismiss() }
+            })
         }
         .font(.system(.subheadline, design: .rounded))
         .buttonStyle(.plain)
@@ -187,25 +188,5 @@ private struct PencilPaletteView: View {
         .presentationBackground(FolioStyle.sheet)
     }
 
-    private func toolButton(_ item: Tool) -> some View {
-        Button {
-            if item == tool && item.isInkTool {
-                showsOptions = true
-            } else {
-                tool = item
-                dismiss()
-            }
-        } label: {
-            Image(systemName: item.symbol(for: penTip))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(item == tool ? item.selectionTint : .clear, in: Capsule())
-                .overlay {
-                    if item == tool { Capsule().strokeBorder(FolioStyle.ink, lineWidth: 1) }
-                }
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(item.rawValue.capitalized)
-        .accessibilityAddTraits(item == tool ? .isSelected : [])
-    }
 }
 #endif
