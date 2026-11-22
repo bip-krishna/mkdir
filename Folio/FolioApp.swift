@@ -15,7 +15,9 @@ struct FolioApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            Shelf().environment(library).tint(.vermilion)
+            Shelf().environment(library)
+                .tint(FolioStyle.accent)
+                .preferredColorScheme(.light)
                 .onChange(of: phase) { _, new in
                     if new == .active { library.resumeLinkedSaves() } else { library.flushAll() }
                 }
@@ -24,5 +26,8 @@ struct FolioApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in library.flushAll() }
                 #endif
         }
+        #if os(macOS)
+        .defaultSize(width: 1024, height: 740)
+        #endif
     }
 }

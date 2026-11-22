@@ -9,14 +9,6 @@ enum Stock: String, CaseIterable, Codable, Identifiable {
 enum Cover: String, CaseIterable, Codable, Identifiable {
     case fern, saffron, clay, indigo
     var id: Self { self }
-    var tint: Color {
-        switch self {
-        case .fern: Color(red: 0.20, green: 0.32, blue: 0.25)
-        case .saffron: Color(red: 0.52, green: 0.36, blue: 0.12)
-        case .clay: Color(red: 0.54, green: 0.25, blue: 0.19)
-        case .indigo: Color(red: 0.24, green: 0.29, blue: 0.43)
-        }
-    }
 }
 
 struct Leaf: Identifiable, Codable {
