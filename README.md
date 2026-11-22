@@ -35,11 +35,13 @@ Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** 
 
 Folio uses PencilKit for live ink on iPad and iPhone. **Monoline** starts with an even width. Choose **Pen** or **Fountain** in the brush options for a pressure-sensitive line. The notebook keeps the original stroke curve and tip as you change pages, zoom, or reopen the app. Linked PDFs include an editable ink path and the stroke’s rendered appearance.
 
+On iPad, turn on **Page settings → Write with Apple Pencil** to write with the Pencil and scroll with one finger. At the bottom of a page, swipe up again to turn to the next page. Swipe down at the top to go back. Folio also enables this behavior when **Only Draw with Apple Pencil** is on in iPad Settings.
+
 The pen and highlighter keep independent colors and widths. Tap a swatch or width dot for a quick change. The **+** color well opens the system color picker, and each brush remembers its most recent custom color. Open the brush options for the full palette and width slider. The floating pill uses Liquid Glass on iPadOS 26 and later. [iPad brush options](docs/screenshots/ipad-brush-options.png)
 
 - **Double tap** the side of Apple Pencil Pro or Apple Pencil (2nd generation). Choose **Switch Between Current Tool and Eraser** in iPad Settings to erase a stroke and double tap back to your writing tool.
-- **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected. Choose a tool, ink color, or pen width. When the Pencil tip is hovering over the canvas, Folio places the palette near it.
-- Change either gesture in **Settings → Apple Pencil**. Folio also supports the previous-tool, color-palette, and ink-attributes actions where iPadOS offers them. Turn on **Only Draw with Apple Pencil** there to keep fingers from making ink marks. [Apple Pencil settings](https://support.apple.com/guide/ipad/ipadc55b6c7a/ipados)
+- **Squeeze** Apple Pencil Pro with **Show Tool Palette** selected to open a circular toolkit around the hovering tip. Tap a tool, the color swatch, or the stroke-width icon. Squeeze again, tap outside the ring, or tap its center to dismiss it. Without a hover location the toolkit opens in the center of the editor. The **Pencil toolkit** button beside Page settings opens the same ring. [See the circular toolkit on iPad](docs/screenshots/ipad-pencil-toolkit.png)
+- Change either gesture in **Settings → Apple Pencil**. Folio also supports the previous-tool, color-palette, and ink-attributes actions where iPadOS offers them. [Apple Pencil settings](https://support.apple.com/guide/ipad/ipadc55b6c7a/ipados)
 
 ## Automatically save edits to Google Drive
 
@@ -64,6 +66,6 @@ Linked saves add PDF annotations to the existing document and retain a private o
 
 ## Verification
 
-The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible across the page after reopening. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
+The Xcode UI suite switches tools, changes ink colors and widths, draws and selects handwriting, checks undo and redo, types directly on the page, and reopens notebooks. On iPad it also checks that a long stroke is visible after reopening, a finger can scroll and turn a page with Pen selected, and the circular toolkit changes tools, colors, and widths. Unit tests cover Pencil gesture preferences, rapidly written strokes, older notebooks, and the appearance of ink in reopened PDFs. The development build was installed and launched on an iPad Air over USB. Pencil feel and physical barrel gestures still need a hands-on check.
 
 A Drive for desktop integration check created a disposable PDF, wrote text at a selected page coordinate, reopened the notebook, and updated it again. Both automatic saves retained the same Drive file-provider item identifier. The check read the annotation back from the linked PDF and verified its text and bounds. Live upload from a signed-in iPhone or iPad has not been verified.
