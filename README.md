@@ -11,6 +11,8 @@ The sample *Botanical studies* notebook shows how the drawing page adapts to eac
 | [<img src="docs/screenshots/iphone-shelf.png" width="160" alt="Two-column notebook shelf on iPhone">](docs/screenshots/iphone-shelf.png) | [<img src="docs/screenshots/ipad-editor.png" width="240" alt="iPad page editor with a willow sketch and three page thumbnails">](docs/screenshots/ipad-editor.png) | [<img src="docs/screenshots/mac-editor.png" width="340" alt="Mac notebook window with a dark toolbar and a dotted drawing page">](docs/screenshots/mac-editor.png) |
 | [View iPhone editor](docs/screenshots/iphone-editor.png) | [View iPad shelf](docs/screenshots/ipad-shelf.png) | [View Mac shelf](docs/screenshots/mac-shelf.png) |
 
+The field studies notebook shows the text cursor at the second of two tapped positions. [Typing on iPhone](docs/screenshots/iphone-inline-text.png) · [Typing on iPad](docs/screenshots/ipad-inline-text.png)
+
 ## Run
 
 Open `Folio.xcodeproj` in Xcode, select the **Folio** scheme, choose **My Mac** or an iPhone or iPad simulator, and press **⌘R**. Use **⌘U** to run the tests. For a personal iPhone or iPad, choose your development team in the Folio target’s **Signing & Capabilities** settings before running. Development used Xcode 27.2. Deployment targets are iOS/iPadOS 17 and macOS 14.
