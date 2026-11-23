@@ -138,6 +138,37 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertEqual((graph.frame.minX - canvas.frame.minX) / canvas.frame.width, savedX, accuracy: 0.003)
         XCTAssertEqual((graph.frame.minY - canvas.frame.minY) / canvas.frame.height, savedY, accuracy: 0.003)
 
+        let onPageRange = try XCTUnwrap(graph.value as? String)
+        let onPageFrame = graph.frame
+        // A finger tap opens the full graph while the Pencil tool remains selected.
+        graph.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.5)).tap()
+        let viewport = app.descendants(matching: .any)["plotInspectorGraph"].firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 5))
+        XCTAssertEqual(viewport.value as? String, "Center 0, 0")
+        let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.06, thenDragTo: start.withOffset(CGVector(dx: 55, dy: -36)))
+        let panned = try XCTUnwrap(viewport.value as? String)
+        XCTAssertNotEqual(panned, "Center 0, 0")
+        app.buttons["Zoom out"].tap()
+        capture("Full graph on sketchbook paper", app: app)
+        app.buttons["savePlotZoom"].tap()
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(graph.value as? String, onPageRange)
+        XCTAssertEqual(graph.frame.origin.x, onPageFrame.origin.x, accuracy: 2)
+        reopen(app)
+        let expand = app.buttons["openPlotZoom"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        expand.tap()
+        XCTAssertTrue(viewport.waitForExistence(timeout: 5))
+        XCTAssertEqual(viewport.value as? String, panned)
+        app.buttons["Center graph"].tap()
+        XCTAssertEqual(viewport.value as? String, "Center 0, 0")
+        app.buttons["Cancel"].tap()
+        expand.tap()
+        XCTAssertTrue(viewport.waitForExistence(timeout: 5))
+        XCTAssertEqual(viewport.value as? String, panned)
+        app.buttons["Cancel"].tap()
+
         app.buttons["Add page"].tap()
         let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.24))
         let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.82))

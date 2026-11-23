@@ -11,6 +11,7 @@ struct LiveMathLink: Identifiable, Codable, Sendable {
     var answer: Output?
     var graph: Output?
     var plotLimit = 10.0
+    var plotCenter: CGPoint?
     var state: State = .current
 
     enum State: String, Codable { case current, pending, review }
@@ -112,12 +113,12 @@ extension Leaf {
         mathLinks = links.filter { $0.answer != nil || $0.graph != nil }
     }
 
-    mutating func setPlotLimit(_ limit: Double, for id: UUID, revision: UUID) -> Bool {
-        guard PlotScale.levels.contains(limit),
+    mutating func setPlotViewport(limit: Double, center: CGPoint, for id: UUID, revision: UUID) -> Bool {
+        guard (0.25...1000).contains(limit), center.x.isFinite, center.y.isFinite,
               let link = mathLinks?.first(where: { $0.id == id && $0.revision == revision }),
               let graph = NotebookPlot(link, on: self) else { return false }
-        if limit == link.plotLimit { return true }
-        return graph.transform(translation: .zero, magnification: link.plotLimit / limit).apply(to: &self)
+        if limit == graph.range && center == graph.center { return true }
+        return graph.change(translation: .zero, limit: limit, center: center).apply(to: &self)
     }
 
     /// Both outputs are replaced in a single page write, without altering unrelated ink.
@@ -142,7 +143,7 @@ extension Leaf {
                 } else { placed = false }
             }
             if let old = link.graph, let function = math.graph {
-                let plot = MathPlot(function: function, limit: link.plotLimit)
+                let plot = MathPlot(function: function, limit: link.plotLimit, center: link.plotCenter ?? .zero)
                 if let marks = mathGraph(plot, for: row, previousBounds: old.bounds) {
                     // A plot can be moved underneath existing handwriting.
                     ink = marks + (ink ?? [])

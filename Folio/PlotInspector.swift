@@ -14,20 +14,23 @@ struct InspectedPlot: Identifiable {
     let revision: UUID
     let function: MathFunction
     let limit: Double
+    let center: CGPoint
     let dark: Bool
 }
 
 struct PlotInspector: View {
     let snapshot: InspectedPlot
-    let save: (Double) -> Bool
+    let save: (Double, CGPoint) -> Bool
     @State private var limit: Double
+    @State private var center: CGPoint
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
 
-    init(snapshot: InspectedPlot, save: @escaping (Double) -> Bool) {
+    init(snapshot: InspectedPlot, save: @escaping (Double, CGPoint) -> Bool) {
         self.snapshot = snapshot
         self.save = save
         _limit = State(initialValue: snapshot.limit)
+        _center = State(initialValue: snapshot.center)
     }
 
     var body: some View {
@@ -36,7 +39,7 @@ struct PlotInspector: View {
                 Button("Cancel") { dismiss() }
                 Spacer()
                 Button("Done") {
-                    if save(limit) { dismiss() } else { failed = true }
+                    if save(limit, center) { dismiss() } else { failed = true }
                 }
                 .buttonStyle(.borderedProminent).tint(FolioStyle.accent).foregroundStyle(.white)
                 .accessibilityIdentifier("savePlotZoom")
@@ -46,7 +49,7 @@ struct PlotInspector: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 22).padding(.vertical, 6)
                 .background { FolioTape().fill(FolioStyle.mint) }
-            PlotPaper(function: snapshot.function, dark: snapshot.dark, limit: $limit)
+            PlotPaper(function: snapshot.function, dark: snapshot.dark, limit: $limit, center: $center)
             if failed {
                 Text("The graph changed or there is too little room. Reopen it to try again.")
                     .foregroundStyle(FolioStyle.accent).font(.caption)
@@ -77,23 +80,38 @@ struct PlotPaper: View {
     let function: MathFunction
     let dark: Bool
     @Binding var limit: Double
+    var center: Binding<CGPoint>?
     @State private var pinchStart: Double?
+    @State private var panStart: CGPoint?
 
     var body: some View {
-        let plot = MathPlot(function: function, limit: limit)
+        let focus = center?.wrappedValue ?? .zero
+        let plot = MathPlot(function: function, limit: limit, center: focus)
         let side: CGFloat = 240
         let strokes = plot.strokes(side: side, dark: dark)
         let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -12, dy: -12)
         VStack(spacing: 12) {
-            Canvas { context, size in
-                let scale = min(size.width / bounds.width, size.height / bounds.height)
-                context.translateBy(x: (size.width - bounds.width * scale) / 2,
-                                    y: (size.height - bounds.height * scale) / 2)
-                context.scaleBy(x: scale, y: scale)
-                context.translateBy(x: -bounds.minX, y: -bounds.minY)
-                context.withCGContext { cg in
-                    for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
+            GeometryReader { area in
+                Canvas { context, size in
+                    let scale = min(size.width / bounds.width, size.height / bounds.height)
+                    context.translateBy(x: (size.width - bounds.width * scale) / 2,
+                                        y: (size.height - bounds.height * scale) / 2)
+                    context.scaleBy(x: scale, y: scale)
+                    context.translateBy(x: -bounds.minX, y: -bounds.minY)
+                    context.withCGContext { cg in
+                        for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
+                    }
                 }
+                .contentShape(Rectangle())
+                .gesture(DragGesture().onChanged { drag in
+                    guard let center else { return }
+                    let start = panStart ?? center.wrappedValue
+                    panStart = start
+                    let pointsPerUnit = (side - 2 * MathPlot.paperInset) * min(area.size.width / bounds.width, area.size.height / bounds.height) / (2 * limit)
+                    guard pointsPerUnit > 0 else { return }
+                    center.wrappedValue = CGPoint(x: min(100_000, max(-100_000, start.x - drag.translation.width / pointsPerUnit)),
+                                                  y: min(100_000, max(-100_000, start.y + drag.translation.height / pointsPerUnit)))
+                }.onEnded { _ in panStart = nil }, including: center == nil ? .none : .gesture)
             }
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: .infinity)
@@ -107,6 +125,8 @@ struct PlotPaper: View {
             }.onEnded { _ in pinchStart = nil })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Graph of " + function.displayTitle)
+            .accessibilityIdentifier("plotInspectorGraph")
+            .accessibilityValue("Center " + MathCalculation.format(focus.x) + ", " + MathCalculation.format(focus.y))
             if plot.segments.isEmpty {
                 Text("Curve outside this range").font(.caption)
             }
@@ -117,6 +137,13 @@ struct PlotPaper: View {
                     .accessibilityLabel("Axis range ±" + MathCalculation.format(limit))
                     .accessibilityIdentifier("plotRange")
                 zoomButton("plus", label: "Zoom in", value: PlotScale.levels.last { $0 < limit })
+                if let center {
+                    Button { center.wrappedValue = .zero } label: {
+                        Image(systemName: "scope").font(.headline).frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Center graph")
+                }
             }
             .padding(.horizontal, 6)
             .background(FolioStyle.lavender.opacity(0.6), in: Capsule())

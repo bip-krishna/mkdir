@@ -6,6 +6,7 @@ struct NotebookPlot {
     let linkID: UUID
     let revision: UUID
     let range: Double
+    let center: CGPoint
     let bounds: CGRect
     private let function: MathFunction
     private let original: [Mark]
@@ -21,6 +22,7 @@ struct NotebookPlot {
         linkID = link.id
         revision = link.revision
         range = link.plotLimit
+        center = link.plotCenter ?? .zero
         bounds = output.bounds
         original = marks
         self.function = function
@@ -30,11 +32,15 @@ struct NotebookPlot {
 
     func transform(translation: CGSize, magnification: CGFloat) -> PlotChange {
         let limit = min(1000, max(0.25, range / max(0.001, magnification)))
-        let strokes = limit == range ? original : MathPlot(function: function, limit: limit)
+        return change(translation: translation, limit: limit, center: center)
+    }
+
+    func change(translation: CGSize, limit: Double, center: CGPoint) -> PlotChange {
+        let strokes = limit == range && center == self.center ? original : MathPlot(function: function, limit: limit, center: center)
             .strokes(side: Leaf.plotSide(on: pageSize), dark: dark)
         let target = CGPoint(x: bounds.minX + translation.width, y: bounds.minY + translation.height)
         let placed = Self.place(strokes, at: target, on: pageSize)
-        return PlotChange(pageID: pageID, linkID: linkID, revision: revision, range: limit, strokes: placed)
+        return PlotChange(pageID: pageID, linkID: linkID, revision: revision, range: limit, center: center, strokes: placed)
     }
 
     static func place(_ strokes: [Mark], at target: CGPoint, on page: CGSize) -> [Mark] {
@@ -52,6 +58,7 @@ struct PlotChange {
     let linkID: UUID
     let revision: UUID
     let range: Double
+    let center: CGPoint
     let strokes: [Mark]
 
     func apply(to page: inout Leaf) -> Bool {
@@ -65,6 +72,7 @@ struct PlotChange {
         page.ink = ink
         link.graph = .init(strokes)
         link.plotLimit = range
+        link.plotCenter = center == .zero ? nil : center
         link.revision = UUID()
         page.saveLink(link)
         return true

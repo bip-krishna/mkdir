@@ -66,7 +66,7 @@ struct MathNotesTests {
         let reopenedLeaf = try JSONDecoder().decode(Leaf.self, from: JSONEncoder().encode(leaf))
         #expect(reopenedLeaf.allText.isEmpty)
         #expect(reopenedLeaf.ink?.filter { $0.generatedMath == true }.count == right.count + graph.count)
-        #expect(graph.contains { $0.pigment == .ocean && $0.points.count > 10 })
+        #expect(graph.contains { ($0.pressures?.count ?? 0) > 10 })
     }
 
     private func line(_ coordinates: [(CGFloat, CGFloat)]) -> Mark {

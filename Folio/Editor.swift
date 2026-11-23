@@ -63,9 +63,8 @@ struct Editor: View {
     #if os(iOS)
     @State private var movingPlot: MathRefresh?
     @State private var plotPreview = PlotPreview()
-    #else
-    @State private var inspectedPlot: InspectedPlot?
     #endif
+    @State private var inspectedPlot: InspectedPlot?
     @State private var mathReview: MathPrompt?
     @State private var solvingSelection = false
 
@@ -185,17 +184,15 @@ struct Editor: View {
             exportFile = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { library.problem = error.localizedDescription }
         }
-        #if os(macOS)
         .sheet(item: $inspectedPlot) { snapshot in
-            PlotInspector(snapshot: snapshot) { limit in
+            PlotInspector(snapshot: snapshot) { limit, center in
                 guard let index = sheetIndex(id: snapshot.pageID) else { return false }
                 var leaf = sheet(at: index)
-                guard leaf.setPlotLimit(limit, for: snapshot.id, revision: snapshot.revision) else { return false }
-                if limit != snapshot.limit { commit(leaf, at: index) }
+                guard leaf.setPlotViewport(limit: limit, center: center, for: snapshot.id, revision: snapshot.revision) else { return false }
+                if limit != snapshot.limit || center != snapshot.center { commit(leaf, at: index) }
                 return true
             }
         }
-        #endif
         .sheet(item: $mathReview) { prompt in
             let link = book.pages.first { $0.id == prompt.pageID }?.link(for: prompt.row)
             MathReview(input: prompt.input, alternatives: prompt.alternatives, updating: prompt.linkedRevision != nil, limit: link?.plotLimit ?? 10) {
@@ -550,8 +547,9 @@ struct Editor: View {
                                 .offset(x: bounds.minX * scale, y: bounds.minY * scale)
                                 .accessibilityLabel("Explore graph of " + link.expression)
                         }
+                        #endif
                         Button { inspect(link, on: leaf) } label: {
-                            Image(systemName: "plus.magnifyingglass")
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(FolioStyle.ink)
                                 .padding(6).background(FolioStyle.mint, in: Circle())
@@ -559,11 +557,10 @@ struct Editor: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Zoom graph of " + link.expression)
+                        .accessibilityLabel("Open full graph of " + link.expression)
                         .accessibilityIdentifier("openPlotZoom")
                         .offset(x: max(0, min(width - 44, bounds.maxX * scale - 44)),
                                 y: max(0, bounds.minY * scale))
-                        #endif
                     }
                 }
             }
@@ -694,15 +691,22 @@ struct Editor: View {
             if change.apply(to: &leaf) { commit(leaf, at: index) }
         case .cancel(let id):
             if movingPlot?.linkID == id { movingPlot = nil; plotPreview.strokes = [] }
+        case .open(let plot):
+            guard let index = sheetIndex(id: plot.pageID) else { return }
+            let page = sheet(at: index)
+            guard let link = page.mathLinks?.first(where: { $0.id == plot.linkID && $0.revision == plot.revision }) else { return }
+            inspect(link, on: page)
         }
     }
-    #else
+    #endif
+
     private func inspect(_ link: LiveMathLink, on leaf: Leaf) {
         guard let function = PageMath(link.expression)?.graph else { return }
         inspectedPlot = InspectedPlot(id: link.id, pageID: leaf.id, revision: link.revision, function: function,
-                                      limit: link.plotLimit, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
+                                      limit: link.plotLimit, center: link.plotCenter ?? .zero, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
     }
 
+    #if os(macOS)
     private func inspectGraph(at point: CGPoint, on leaf: Leaf) -> Bool {
         guard tool == .pen || tool == .hand, let link = leaf.mathLinks?.last(where: {
             $0.state == .current && $0.graph?.ids.isEmpty == false && $0.graph?.bounds.contains(point) == true
@@ -852,7 +856,7 @@ struct Editor: View {
             guard let graph = math.graph else { return false }
             let old = link.graph
             leaf.ink?.removeAll { old?.ids.contains($0.id) == true }
-            guard let marks = leaf.mathGraph(MathPlot(function: graph, limit: limit), for: prompt.row, previousBounds: old?.bounds) else { return false }
+            guard let marks = leaf.mathGraph(MathPlot(function: graph, limit: limit, center: link.plotCenter ?? .zero), for: prompt.row, previousBounds: old?.bounds) else { return false }
             leaf.ink = (leaf.ink ?? []) + marks
             link.plotLimit = limit
             link.graph = .init(marks)
