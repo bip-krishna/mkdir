@@ -176,8 +176,19 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertEqual(viewport.value as? String, "Center 0, 0")
         let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.06, thenDragTo: start.withOffset(CGVector(dx: 55, dy: -36)))
+        XCTAssertNotEqual(viewport.value as? String, "Center 0, 0")
+        let range = app.staticTexts["plotRange"]
+        func limit() throws -> Double {
+            try XCTUnwrap(Double(range.label.replacingOccurrences(of: "Axis range ±", with: "")))
+        }
+        let beforePinch = try limit()
+        viewport.pinch(withScale: 1.37, velocity: 1)
+        let afterPinch = try limit()
+        XCTAssertLessThan(afterPinch, beforePinch * 0.95)
+        XCTAssertFalse([0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].contains(afterPinch))
+        viewport.pinch(withScale: 0.84, velocity: -1)
+        XCTAssertGreaterThan(try limit(), afterPinch)
         let panned = try XCTUnwrap(viewport.value as? String)
-        XCTAssertNotEqual(panned, "Center 0, 0")
         app.buttons["Zoom out"].tap()
         capture("Full graph on sketchbook paper", app: app)
         app.buttons["savePlotZoom"].tap()

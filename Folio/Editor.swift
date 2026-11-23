@@ -20,9 +20,7 @@ struct Editor: View {
     @State private var unfilledPaper: [Leaf] = []
     @State private var canvasDrafts: [Leaf] = []
     @State private var canvasWindow = CanvasWindow()
-    #if os(macOS)
-    @State private var pinchStart: CGFloat?
-    #endif
+    @State private var canvasJump: CanvasJump?
     @Namespace private var paperViewport
     @State private var tool = Tool.pen
     @State private var pencilPalette: PencilPaletteRequest?
@@ -51,6 +49,7 @@ struct Editor: View {
     }
 
     @State private var zoom: CGFloat = 1
+    @State private var pageZoomPreview = PageZoomPreview()
     @State private var draft: Mark?
     @State private var selectedInk: Set<UUID> = []
     @State private var erasures: Set<UUID> = []
@@ -430,24 +429,25 @@ struct Editor: View {
                     }
                     .padding(scrollMode == .canvas ? 0 : 14)
                     .frame(minWidth: area.size.width)
+                    .modifier(PageZoomEffect(preview: pageZoomPreview))
                     #if os(iOS)
                     .background {
-                        if pencilWriting || tool == .hand || tool == .text {
-                            FingerScroll(fingersOnly: pencilWriting && tool != .hand && tool != .text, zoom: $zoom)
-                        }
+                        FingerScroll(fingersOnly: pencilWriting && tool != .hand && tool != .text,
+                                     canPinch: pencilWriting || tool == .hand || tool == .text,
+                                     symmetric: scrollMode == .canvas, zoom: $zoom, preview: pageZoomPreview,
+                                     jump: scrollMode == .canvas ? canvasJump : nil)
+                    }
+                    #else
+                    .background {
+                        TrackpadZoom(symmetric: scrollMode == .canvas, zoom: $zoom, preview: pageZoomPreview,
+                                     jump: scrollMode == .canvas ? canvasJump : nil)
                     }
                     #endif
                 }
-                .defaultScrollAnchor(scrollMode == .canvas ? .center : .topLeading)
+                .modifier(NotebookScrollAnchor(canvas: scrollMode == .canvas))
                 .coordinateSpace(name: paperViewport)
-                #if os(macOS)
-                .simultaneousGesture(MagnifyGesture().onChanged { gesture in
-                    let start = pinchStart ?? zoom
-                    pinchStart = start
-                    zoom = pageZoom(start * gesture.magnification)
-                }.onEnded { _ in pinchStart = nil })
-                #endif
                 .onPreferenceChange(PageFrames.self) { frames in
+                    guard pageZoomPreview.transform.isIdentity else { return }
                     let focus = area.size.height * 0.55
                     func distance(_ frame: CGRect) -> CGFloat {
                         max(0, frame.minY - focus, focus - frame.maxY)
@@ -461,18 +461,17 @@ struct Editor: View {
                 }
                 .task(id: pageJump) {
                     guard let target = pageJump else { return }
-                    if scrollMode == .canvas {
-                        reader.scrollTo("canvas-placement", anchor: .center)
+                    if scrollMode == .canvas, let index = book.pages.firstIndex(where: { $0.id == target }) {
+                        let tile = CanvasTile.positions(for: book.pages)[index]
+                        let size = CGSize(width: width, height: width * 792 / 612)
+                        let offset = tile.offset(in: size)
+                        canvasJump = CanvasJump(point: CGPoint(x: offset.width + size.width / 2,
+                                                               y: offset.height + size.height / 2))
                     } else if scrollMode == .continuous || scrollMode == .endless {
                         reader.scrollTo(target, anchor: .topLeading)
                     }
                     pageJump = nil
                 }
-                #if os(macOS)
-                .onChange(of: zoom) { _, _ in
-                    if scrollMode == .canvas { reader.scrollTo(page.id, anchor: .center) }
-                }
-                #endif
                 .onChange(of: scrollMode) { _, mode in
                     finish(false)
                     clearSelection()
@@ -503,7 +502,6 @@ struct Editor: View {
         let drafts = Dictionary(uniqueKeysWithValues: canvasDrafts.enumerated().compactMap { entry in
             entry.element.canvasTile.map { ($0, book.pages.count + entry.offset) }
         })
-        let focus = pageJump.flatMap { id in book.pages.firstIndex { $0.id == id } }.map { positions[$0] }
         let side = CGFloat(2 * CanvasTile.radius + 1)
         return ZStack(alignment: .topLeading) {
             ForEach(canvasWindow.tiles, id: \.self) { cell in
@@ -515,19 +513,14 @@ struct Editor: View {
                         .id(leaf.id)
                 }
             }
-            if let focus {
-                let offset = focus.offset(in: size)
-                Color.clear.frame(width: size.width, height: size.height)
-                    .position(x: offset.width + size.width / 2, y: offset.height + size.height / 2)
-                    .allowsHitTesting(false)
-                    .id("canvas-placement")
-            }
         }
         .frame(width: size.width * side, height: size.height * side, alignment: .topLeading)
         .background(FolioStyle.sheet)
         .onGeometryChange(for: CanvasWindow.self) { geometry in
-            let origin = geometry.frame(in: .named(viewportSpace)).origin
-            return CanvasWindow(viewport: CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: viewport), tile: size)
+            let frame = geometry.frame(in: .named(viewportSpace))
+            let scale = max(0.01, frame.width / (size.width * side))
+            return CanvasWindow(viewport: CGRect(x: -frame.minX / scale, y: -frame.minY / scale,
+                                                width: viewport.width / scale, height: viewport.height / scale), tile: size)
         } action: { window in
             canvasWindow = window
             let known = Set(positions).union(drafts.keys)
@@ -615,8 +608,7 @@ struct Editor: View {
                             .accessibilityValue("Axis range ±" + MathCalculation.format(link.plotLimit))
                             .accessibilityHint("Drag to move. Pinch to zoom.")
                             .accessibilityAdjustableAction { direction in
-                                let limit = direction == .increment ? PlotScale.levels.last { $0 < link.plotLimit }
-                                    : PlotScale.levels.first { $0 > link.plotLimit }
+                                let limit = PlotScale.step(from: link.plotLimit, closer: direction == .increment)
                                 if let limit, let plot = NotebookPlot(link, on: leaf) {
                                     handlePlotTouch(.commit(plot.transform(translation: .zero, magnification: link.plotLimit / limit)))
                                 }

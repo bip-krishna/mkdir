@@ -17,6 +17,21 @@ final class PaperTests: XCTestCase {
         XCTAssertEqual(pageZoom(6), 4)
     }
 
+    func testPinchPreviewAndCommittedPageKeepTheSameAnchor() {
+        let anchor = CGPoint(x: 320, y: 840)
+        let screen = CGPoint(x: 186, y: 372)
+        let size = CGSize(width: 1000, height: 2000)
+        let pinch = PagePinch(zoom: 1, anchor: anchor, contentSize: size, symmetric: true)
+        let next: CGFloat = 1.37
+        let preview = anchor.applying(pinch.preview(factor: next, target: anchor))
+        XCTAssertEqual(preview.x, anchor.x, accuracy: 0.001)
+        XCTAssertEqual(preview.y, anchor.y, accuracy: 0.001)
+        let offset = pinch.offset(in: CGSize(width: size.width * next, height: size.height * next),
+                                  screenAnchor: screen, zoom: next)
+        XCTAssertEqual(anchor.x * next - offset.x, screen.x, accuracy: 0.001)
+        XCTAssertEqual(anchor.y * next - offset.y, screen.y, accuracy: 0.001)
+    }
+
     func testEraserHitsMiddleOfLongStroke() {
         let mark = Mark(points: [.zero, CGPoint(x: 100, y: 100)], pigment: .ocean, width: 3, highlighted: false)
         XCTAssertTrue(mark.hits(CGPoint(x: 50, y: 49)))

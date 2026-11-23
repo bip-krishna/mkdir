@@ -1,10 +1,28 @@
 import SwiftUI
 
 enum PlotScale {
+    static let bounds = 0.25...1000.0
     static let levels: [Double] = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
 
-    static func nearest(_ value: Double) -> Double {
-        levels.min { abs(log($0 / value)) < abs(log($1 / value)) } ?? 10
+    static func bounded(_ value: Double) -> Double {
+        min(bounds.upperBound, max(bounds.lowerBound, value))
+    }
+
+    static func step(from value: Double, closer: Bool) -> Double? {
+        let next = bounded(closer ? value / 1.25 : value * 1.25)
+        return next == value ? nil : next
+    }
+}
+
+struct PlotViewport: Equatable {
+    var limit: Double
+    var center: CGPoint
+
+    func magnified(by factor: CGFloat, at anchor: CGPoint) -> Self {
+        let next = PlotScale.bounded(limit / max(0.001, factor))
+        let difference = limit - next
+        return Self(limit: next, center: CGPoint(x: center.x + anchor.x * difference,
+                                                  y: center.y + anchor.y * difference))
     }
 }
 
@@ -81,85 +99,46 @@ struct PlotPaper: View {
     let dark: Bool
     @Binding var limit: Double
     var center: Binding<CGPoint>?
-    @State private var pinchStart: Double?
-    @State private var panStart: CGPoint?
-
-    private var drawsNativeCurve: Bool {
-        if #available(iOS 18.0, macOS 15.0, *) { return true }
-        return false
+    var body: some View {
+        VStack(spacing: 12) {
+            preview
+            controls
+        }
     }
 
-    var body: some View {
+    private var preview: some View {
         let focus = center?.wrappedValue ?? .zero
-        let plot = MathPlot(function: function, limit: limit, center: focus)
-        let side: CGFloat = 240
-        let strokes = plot.strokes(side: side, dark: dark, includeCurve: !drawsNativeCurve)
-        let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -12, dy: -12)
-        VStack(spacing: 12) {
-            GeometryReader { area in
-                let scale = min(area.size.width / bounds.width, area.size.height / bounds.height)
-                let graphWidth = (side - 2 * MathPlot.paperInset) * scale
-                Canvas { context, size in
-                    context.translateBy(x: (size.width - bounds.width * scale) / 2,
-                                        y: (size.height - bounds.height * scale) / 2)
-                    context.scaleBy(x: scale, y: scale)
-                    context.translateBy(x: -bounds.minX, y: -bounds.minY)
-                    context.withCGContext { cg in
-                        for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
-                    }
-                }
-                .overlay {
-                    if #available(iOS 18.0, macOS 15.0, *), graphWidth > 0, !plot.segments.isEmpty {
-                        NativePlotCurve(plot: plot, dark: dark, scale: scale)
-                            .frame(width: graphWidth, height: graphWidth)
-                    }
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture().onChanged { drag in
-                    guard let center else { return }
-                    let start = panStart ?? center.wrappedValue
-                    panStart = start
-                    let pointsPerUnit = graphWidth / (2 * limit)
-                    guard pointsPerUnit > 0 else { return }
-                    center.wrappedValue = CGPoint(x: min(100_000, max(-100_000, start.x - drag.translation.width / pointsPerUnit)),
-                                                  y: min(100_000, max(-100_000, start.y + drag.translation.height / pointsPerUnit)))
-                }.onEnded { _ in panStart = nil }, including: center == nil ? .none : .gesture)
-            }
+        let centerLabel = "Center " + MathCalculation.format(focus.x) + ", " + MathCalculation.format(focus.y)
+        return PlotViewportSurface(function: function, dark: dark, limit: $limit, center: center)
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .background(dark ? FolioStyle.ink : FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FolioStyle.line) }
-            .contentShape(Rectangle())
-            .gesture(MagnificationGesture().onChanged { value in
-                let initial = pinchStart ?? limit
-                pinchStart = initial
-                limit = PlotScale.nearest(initial / Double(value))
-            }.onEnded { _ in pinchStart = nil })
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FolioStyle.line).allowsHitTesting(false) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Graph of " + function.displayTitle)
             .accessibilityIdentifier("plotInspectorGraph")
-            .accessibilityValue("Center " + MathCalculation.format(focus.x) + ", " + MathCalculation.format(focus.y))
-            if plot.segments.isEmpty {
-                Text("Curve outside this range").font(.caption)
-            }
-            HStack(spacing: 10) {
-                zoomButton("minus", label: "Zoom out", value: PlotScale.levels.first { $0 > limit })
-                Text("±" + MathCalculation.format(limit))
-                    .font(FolioStyle.display(21)).frame(minWidth: 56)
-                    .accessibilityLabel("Axis range ±" + MathCalculation.format(limit))
-                    .accessibilityIdentifier("plotRange")
-                zoomButton("plus", label: "Zoom in", value: PlotScale.levels.last { $0 < limit })
-                if let center {
-                    Button { center.wrappedValue = .zero } label: {
-                        Image(systemName: "scope").font(.headline).frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Center graph")
+            .accessibilityValue(centerLabel)
+    }
+
+    private var controls: some View {
+        let display = limit.formatted(FloatingPointFormatStyle<Double>.number.grouping(.never).precision(.significantDigits(1...4)))
+        return HStack(spacing: 10) {
+            zoomButton("minus", label: "Zoom out", value: PlotScale.step(from: limit, closer: false))
+            Text("±" + display)
+                .font(FolioStyle.display(21)).monospacedDigit().frame(minWidth: 74)
+                .accessibilityLabel("Axis range ±" + MathCalculation.format(limit))
+                .accessibilityIdentifier("plotRange")
+            zoomButton("plus", label: "Zoom in", value: PlotScale.step(from: limit, closer: true))
+            if let center {
+                Button { center.wrappedValue = .zero } label: {
+                    Image(systemName: "scope").font(.headline).frame(width: 44, height: 44)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Center graph")
             }
-            .padding(.horizontal, 6)
-            .background(FolioStyle.lavender.opacity(0.6), in: Capsule())
         }
+        .padding(.horizontal, 6)
+        .background(FolioStyle.lavender.opacity(0.6), in: Capsule())
     }
 
     private func zoomButton(_ icon: String, label: String, value: Double?) -> some View {
@@ -168,4 +147,119 @@ struct PlotPaper: View {
         }
         .buttonStyle(.plain).disabled(value == nil).accessibilityLabel(label)
     }
+}
+
+private struct PlotViewportSurface: View {
+    let function: MathFunction
+    let dark: Bool
+    @Binding var limit: Double
+    let center: Binding<CGPoint>?
+    @GestureState private var magnification: MagnifyGesture.Value?
+    @GestureState private var pan: CGSize?
+
+    var body: some View {
+        GeometryReader { geometry in
+            surface(in: geometry.size)
+        }
+    }
+
+    private func surface(in size: CGSize) -> some View {
+        let scale = min(size.width, size.height) / 264
+        let graphWidth = (240 - 2 * MathPlot.paperInset) * scale
+        let saved = PlotViewport(limit: limit, center: center?.wrappedValue ?? .zero)
+        let view = viewport(saved, size: size, graphWidth: graphWidth)
+        let pinch = pinchGesture(saved, size: size, graphWidth: graphWidth)
+        let drag = panGesture(saved, graphWidth: graphWidth)
+        let mode: GestureMask = center == nil ? .none : .gesture
+        return plotInk(view, scale: scale, graphWidth: graphWidth)
+            .contentShape(Rectangle())
+            .gesture(pinch)
+            .simultaneousGesture(drag, including: mode)
+    }
+
+    private func plotInk(_ view: PlotViewport, scale: CGFloat, graphWidth: CGFloat) -> some View {
+        let plot = MathPlot(function: function, limit: view.limit, center: view.center)
+        let native = drawsNativeCurve && magnification == nil && pan == nil
+        let strokes = plot.strokes(side: 240, dark: dark, includeCurve: !native)
+        return Canvas { context, size in
+            context.translateBy(x: (size.width - 240 * scale) / 2, y: (size.height - 240 * scale) / 2)
+            context.scaleBy(x: scale, y: scale)
+            context.withCGContext { cg in
+                for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
+            }
+        }
+        .overlay {
+            if #available(iOS 18.0, macOS 15.0, *), native, graphWidth > 0, !plot.segments.isEmpty {
+                NativePlotCurve(plot: plot, dark: dark, scale: scale)
+                    .frame(width: graphWidth, height: graphWidth)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if plot.segments.isEmpty {
+                Text("Curve outside this range").font(.caption)
+                    .padding(4)
+                    .background(FolioStyle.cream, in: Capsule())
+                    .foregroundStyle(FolioStyle.muted)
+                    .padding(.bottom, 6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var drawsNativeCurve: Bool {
+        if #available(iOS 18.0, macOS 15.0, *) { return true }
+        return false
+    }
+
+    private func pinchGesture(_ saved: PlotViewport, size: CGSize, graphWidth: CGFloat) -> some Gesture {
+        MagnifyGesture()
+            .updating($magnification) { value, state, transaction in
+                transaction.animation = nil
+                state = value
+            }
+            .onEnded { gesture in
+                let anchor = center == nil ? .zero : plotAnchor(gesture.startAnchor, in: size, graphWidth: graphWidth)
+                save(saved.magnified(by: gesture.magnification, at: anchor))
+            }
+    }
+
+    private func panGesture(_ saved: PlotViewport, graphWidth: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .updating($pan) { value, state, transaction in
+                transaction.animation = nil
+                state = value.translation
+            }
+            .onEnded { drag in
+                guard magnification == nil else { return }
+                save(panned(saved, by: drag.translation, graphWidth: graphWidth))
+            }
+    }
+
+    private func viewport(_ saved: PlotViewport, size: CGSize, graphWidth: CGFloat) -> PlotViewport {
+        if let magnification {
+            let anchor = center == nil ? .zero : plotAnchor(magnification.startAnchor, in: size, graphWidth: graphWidth)
+            return saved.magnified(by: magnification.magnification, at: anchor)
+        }
+        return pan.map { panned(saved, by: $0, graphWidth: graphWidth) } ?? saved
+    }
+
+    private func plotAnchor(_ point: UnitPoint, in size: CGSize, graphWidth: CGFloat) -> CGPoint {
+        guard graphWidth > 0 else { return .zero }
+        return CGPoint(x: min(1, max(-1, (point.x - 0.5) * 2 * size.width / graphWidth)),
+                       y: min(1, max(-1, (0.5 - point.y) * 2 * size.height / graphWidth)))
+    }
+
+    private func panned(_ view: PlotViewport, by translation: CGSize, graphWidth: CGFloat) -> PlotViewport {
+        guard graphWidth > 0 else { return view }
+        let unit = 2 * view.limit / graphWidth
+        return PlotViewport(limit: view.limit,
+                            center: CGPoint(x: min(100_000, max(-100_000, view.center.x - translation.width * unit)),
+                                            y: min(100_000, max(-100_000, view.center.y + translation.height * unit))))
+    }
+
+    private func save(_ view: PlotViewport) {
+        limit = view.limit
+        center?.wrappedValue = view.center
+    }
+
 }

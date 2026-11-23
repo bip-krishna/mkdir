@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import Folio
 
@@ -72,6 +73,20 @@ struct MathEquationTests {
         let fitted = MathPlot.fitting(shifted, preferred: 10)
         #expect(fitted.limit == 200 && !fitted.segments.isEmpty)
         #expect(PageMath("x = log10(100)")?.answer == "x = 2")
+    }
+
+    @Test func graphPinchKeepsTheValueUnderAnOffCenterAnchor() {
+        let start = PlotViewport(limit: 10, center: CGPoint(x: -2, y: 4))
+        let anchor = CGPoint(x: 0.27, y: -0.63)
+        let next = start.magnified(by: 1.37, at: anchor)
+        #expect(abs(next.limit - 10 / 1.37) < 0.0001)
+        let oldX = start.center.x + anchor.x * CGFloat(start.limit)
+        let oldY = start.center.y + anchor.y * CGFloat(start.limit)
+        let newX = next.center.x + anchor.x * CGFloat(next.limit)
+        let newY = next.center.y + anchor.y * CGFloat(next.limit)
+        #expect(abs(newX - oldX) < 0.0001)
+        #expect(abs(newY - oldY) < 0.0001)
+        #expect(PlotScale.step(from: next.limit, closer: false) == next.limit * 1.25)
     }
 
     @Test func offersDistinctVariableReadingsForReview() {

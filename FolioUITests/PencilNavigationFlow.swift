@@ -104,6 +104,37 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertEqual(savedTile.label, "Drawing surface, 1 stroke")
     }
 
+    func testFreeCanvasPinchKeepsTheVisibleAreaInPlace() throws {
+        let app = try notebook()
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Free canvas"].firstMatch.tap()
+        let tile = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Write with Apple Pencil"].firstMatch.tap()
+
+        let window = app.windows.firstMatch
+        let focus = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        func location(on frame: CGRect) -> CGPoint {
+            CGPoint(x: (focus.x - frame.minX) / frame.width,
+                    y: (focus.y - frame.minY) / frame.height)
+        }
+
+        let start = tile.frame
+        let anchor = location(on: start)
+        window.pinch(withScale: 1.37, velocity: 1)
+        let closer = tile.frame
+        XCTAssertGreaterThan(closer.width, start.width * 1.15)
+        XCTAssertLessThan(closer.width, start.width * 1.49)
+        XCTAssertEqual(location(on: closer).x, anchor.x, accuracy: 0.09)
+        XCTAssertEqual(location(on: closer).y, anchor.y, accuracy: 0.09)
+        window.pinch(withScale: 0.83, velocity: -1)
+        XCTAssertLessThan(tile.frame.width, closer.width * 0.96)
+        XCTAssertEqual(location(on: tile.frame).x, anchor.x, accuracy: 0.09)
+        XCTAssertEqual(location(on: tile.frame).y, anchor.y, accuracy: 0.09)
+        XCTAssertTrue(app.buttons["Pen"].isSelected)
+    }
+
     func testEndlessPaperExtendsAndOnlySavesEditedSpace() throws {
         let app = try notebook()
         func choose(_ mode: String) {

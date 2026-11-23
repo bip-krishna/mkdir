@@ -2,22 +2,39 @@
 import SwiftUI
 import UIKit
 
-/// The notebook's scroll view owns finger pans. Keep Pencil drags with the
-/// writing tool, including the eraser and lasso, which use raw Pencil samples.
+/// The outer scroll view owns finger navigation. PencilKit owns writing.
 struct FingerScroll: UIViewRepresentable {
     let fingersOnly: Bool
-    @Binding var zoom: CGFloat
+    let canPinch: Bool
+    let symmetric: Bool
+    let zoom: Binding<CGFloat>
+    let preview: PageZoomPreview
+    let jump: CanvasJump?
 
     func makeUIView(context: Context) -> Observer { Observer() }
     func updateUIView(_ view: Observer, context: Context) {
         view.fingersOnly = fingersOnly
-        view.zoom = $zoom
+        view.canPinch = canPinch
+        view.jump = jump
+        view.symmetric = symmetric
+        view.zoom = zoom
+        view.preview = preview
         view.attach()
+        view.scheduleFinish()
     }
     static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
 
     final class Observer: UIView {
         var zoom: Binding<CGFloat>?
+        var preview: PageZoomPreview?
+        var symmetric = false
+        var jump: CanvasJump?
+        var canPinch = false {
+            didSet {
+                if oldValue != canPinch { pinch.isEnabled = canPinch; configurePan() }
+            }
+        }
+        private var finishedJump: UUID?
         var fingersOnly = false {
             didSet { if oldValue != fingersOnly { configurePan() } }
         }
@@ -28,12 +45,14 @@ struct FingerScroll: UIViewRepresentable {
             gesture.cancelsTouchesInView = false
             return gesture
         }()
-        private var startZoom: CGFloat?
-        private var focalPoint = CGPoint.zero
-        private var pinchSize = CGSize.zero
-        private var zoomGeneration = 0
+        private var session: PagePinch?
+        private var lastScreenPoint = CGPoint.zero
+        private var pending: (PagePinch, CGPoint, CGFloat)?
+        private var sizeObservation: NSKeyValueObservation?
+        private var finishScheduled = false
         private var originalTypes: [NSNumber] = []
         private var originalCancelsTouches = true
+        private var originalTouchLimit = Int.max
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -42,6 +61,7 @@ struct FingerScroll: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             attach()
+            scheduleFinish()
         }
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 
@@ -55,8 +75,13 @@ struct FingerScroll: UIViewRepresentable {
             let pan = parent.panGestureRecognizer
             originalTypes = pan.allowedTouchTypes
             originalCancelsTouches = pan.cancelsTouchesInView
+            originalTouchLimit = pan.maximumNumberOfTouches
             parent.addGestureRecognizer(pinch)
+            pinch.isEnabled = canPinch
             configurePan()
+            sizeObservation = parent.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+                DispatchQueue.main.async { [weak self] in self?.scheduleFinish() }
+            }
         }
 
         private func configurePan() {
@@ -65,44 +90,94 @@ struct FingerScroll: UIViewRepresentable {
             let types = originalTypes.isEmpty ? [UITouch.TouchType.direct, .indirect, .indirectPointer].map { NSNumber(value: $0.rawValue) } : originalTypes
             pan.allowedTouchTypes = fingersOnly ? types.filter { $0 != pencil } : originalTypes
             pan.cancelsTouchesInView = fingersOnly ? false : originalCancelsTouches
+            pan.maximumNumberOfTouches = canPinch ? 1 : originalTouchLimit
         }
 
         @objc private func magnify() {
-            guard let scroll, let zoom else { return }
-            if startZoom == nil {
-                startZoom = zoom.wrappedValue
-                focalPoint = pinch.location(in: scroll)
-                pinchSize = scroll.contentSize
+            guard let scroll, let zoom, let preview else { return }
+            let contentPoint = pinch.location(in: scroll)
+            let screenPoint = CGPoint(x: contentPoint.x - scroll.contentOffset.x, y: contentPoint.y - scroll.contentOffset.y)
+            if pinch.state == .began {
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+                session = PagePinch(zoom: zoom.wrappedValue, anchor: pinch.location(in: self),
+                                    contentSize: scroll.contentSize, symmetric: symmetric)
             }
-            guard let startZoom, pinchSize.width > 0, pinchSize.height > 0 else { return }
-            let center = pinch.location(in: scroll)
-            let viewportPoint = CGPoint(x: center.x - scroll.contentOffset.x, y: center.y - scroll.contentOffset.y)
-            let updated = pageZoom(startZoom * pinch.scale)
-            if pinch.state == .ended || pinch.state == .cancelled { self.startZoom = nil }
-            guard updated != zoom.wrappedValue else { return }
-            zoom.wrappedValue = updated
-            zoomGeneration += 1
-            let generation = zoomGeneration
-            let position = CGPoint(x: focalPoint.x / pinchSize.width, y: focalPoint.y / pinchSize.height)
-            DispatchQueue.main.async { [weak self, weak scroll] in
-                guard let self, let scroll, self.scroll === scroll, self.zoomGeneration == generation else { return }
-                scroll.layoutIfNeeded()
-                let inset = scroll.adjustedContentInset
-                let size = scroll.contentSize
-                let maxX = max(-inset.left, size.width + inset.right - scroll.bounds.width)
-                let maxY = max(-inset.top, size.height + inset.bottom - scroll.bounds.height)
-                scroll.contentOffset = CGPoint(
-                    x: max(-inset.left, min(maxX, position.x * size.width - viewportPoint.x)),
-                    y: max(-inset.top, min(maxY, position.y * size.height - viewportPoint.y)))
+            guard let session else { return }
+            switch pinch.state {
+            case .began, .changed:
+                lastScreenPoint = screenPoint
+                let target = pageZoom(session.zoom * pinch.scale)
+                preview.transform = session.preview(factor: target / session.zoom, target: pinch.location(in: self))
+            case .ended:
+                let target = pageZoom(session.zoom * pinch.scale)
+                self.session = nil
+                guard target != session.zoom else { preview.transform = .identity; return }
+                pending = (session, lastScreenPoint, target)
+                zoom.wrappedValue = target
+                scheduleFinish()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    if self?.pending?.2 == target {
+                        self?.finishAfterLayout(waitForResize: false)
+                    }
+                }
+            case .failed, .cancelled:
+                self.session = nil
+                preview.transform = .identity
+            default: break
             }
+        }
+
+        func scheduleFinish() {
+            guard pending != nil || jump?.id != finishedJump else { return }
+            guard !finishScheduled else { return }
+            finishScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.finishScheduled = false
+                self.finishAfterLayout()
+                self.finishJump()
+            }
+        }
+
+        private func finishAfterLayout(waitForResize: Bool = true) {
+            guard let scroll, let (session, screenPoint, target) = pending else { return }
+            scroll.layoutIfNeeded()
+            let size = scroll.contentSize
+            // The hosting view can update before the native scroll content.
+            guard !waitForResize || size != session.contentSize else { return }
+            let point = session.offset(in: size, screenAnchor: screenPoint, zoom: target)
+            pending = nil
+            move(scroll, to: point)
+            preview?.transform = .identity
+        }
+
+        private func finishJump() {
+            guard let scroll, let jump, jump.id != finishedJump, pending == nil,
+                  scroll.contentSize.width > jump.point.x, scroll.contentSize.height > jump.point.y else { return }
+            finishedJump = jump.id
+            move(scroll, to: CGPoint(x: jump.point.x - scroll.bounds.width / 2,
+                                     y: jump.point.y - scroll.bounds.height / 2))
+        }
+
+        private func move(_ scroll: UIScrollView, to point: CGPoint) {
+            let inset = scroll.adjustedContentInset
+            let maxX = max(-inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width)
+            let maxY = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+            scroll.contentOffset = CGPoint(x: max(-inset.left, min(maxX, point.x)),
+                                           y: max(-inset.top, min(maxY, point.y)))
         }
 
         func detach() {
             guard let scroll else { return }
             scroll.removeGestureRecognizer(pinch)
-            startZoom = nil
+            sizeObservation = nil
+            session = nil
+            pending = nil
+            let visual = preview
+            DispatchQueue.main.async { visual?.transform = .identity }
             scroll.panGestureRecognizer.allowedTouchTypes = originalTypes
             scroll.panGestureRecognizer.cancelsTouchesInView = originalCancelsTouches
+            scroll.panGestureRecognizer.maximumNumberOfTouches = originalTouchLimit
             self.scroll = nil
         }
     }

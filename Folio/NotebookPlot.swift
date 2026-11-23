@@ -31,7 +31,7 @@ struct NotebookPlot {
     }
 
     func transform(translation: CGSize, magnification: CGFloat) -> PlotChange {
-        let limit = min(1000, max(0.25, range / max(0.001, magnification)))
+        let limit = PlotScale.bounded(range / max(0.001, magnification))
         return change(translation: translation, limit: limit, center: center)
     }
 
