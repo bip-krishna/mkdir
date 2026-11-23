@@ -159,7 +159,7 @@ struct EditorToolPill: View {
                 #endif
                 Toggle("Automatic math suggestions", systemImage: "equal.circle", isOn: $automaticMath)
                 Picker("Scrolling", selection: $scrolling) {
-                    ForEach(PageScrolling.allCases.filter { supportsEndlessPaper || $0 != .endless }) { mode in
+                    ForEach(PageScrolling.allCases.filter { supportsEndlessPaper || ($0 != .endless && $0 != .canvas) }) { mode in
                         Text(mode.label).tag(mode)
                     }
                 }
@@ -167,6 +167,9 @@ struct EditorToolPill: View {
                     Text("Fit width").tag(CGFloat(1))
                     Text("150%").tag(CGFloat(1.5))
                     Text("200%").tag(CGFloat(2))
+                    if ![1, 1.5, 2].contains(zoom) {
+                        Text(Double(zoom).formatted(.percent.precision(.fractionLength(0)))).tag(zoom)
+                    }
                 }
                 Picker("Paper", selection: $stock) {
                     ForEach(Stock.allCases) { paper in

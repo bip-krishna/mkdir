@@ -18,6 +18,11 @@ struct Editor: View {
     @State private var pageIndex = 0
     @State private var pageJump: UUID?
     @State private var unfilledPaper: [Leaf] = []
+    @State private var canvasDrafts: [Leaf] = []
+    @State private var canvasWindow = CanvasWindow()
+    #if os(macOS)
+    @State private var pinchStart: CGFloat?
+    #endif
     @Namespace private var paperViewport
     @State private var tool = Tool.pen
     @State private var pencilPalette: PencilPaletteRequest?
@@ -68,7 +73,15 @@ struct Editor: View {
     @State private var mathReview: MathPrompt?
     @State private var solvingSelection = false
 
-    private var sheetCount: Int { book.pages.count + (scrollMode == .endless ? unfilledPaper.count : 0) }
+    private var draftSheets: [Leaf] {
+        switch scrollMode {
+        case .endless: unfilledPaper
+        case .canvas: canvasDrafts
+        default: []
+        }
+    }
+
+    private var sheetCount: Int { book.pages.count + draftSheets.count }
     private var page: Leaf { sheet(at: pageIndex) }
     private var supportsEndlessPaper: Bool { !book.pages.contains { $0.pdfPage != nil } }
 
@@ -79,18 +92,18 @@ struct Editor: View {
     private var scrolling: Binding<PageScrolling> {
         Binding(get: { scrollMode }, set: { mode in
             guard mode != scrollMode, library.setScrolling(mode, in: book.id) else { return }
-            if mode != .endless { pageIndex = min(pageIndex, book.pages.count - 1) }
+            pageIndex = min(pageIndex, book.pages.count - 1)
         })
     }
 
     private func sheet(at index: Int) -> Leaf {
-        index < book.pages.count ? book.pages[index] : unfilledPaper[index - book.pages.count]
+        index < book.pages.count ? book.pages[index] : draftSheets[index - book.pages.count]
     }
 
     private func sheetIndex(id: UUID?) -> Int? {
         guard let id else { return nil }
         return book.pages.firstIndex(where: { $0.id == id })
-            ?? unfilledPaper.firstIndex(where: { $0.id == id }).map { book.pages.count + $0 }
+            ?? draftSheets.firstIndex(where: { $0.id == id }).map { book.pages.count + $0 }
     }
 
     private var pigment: Binding<Pigment> { pigment(on: page) }
@@ -268,7 +281,7 @@ struct Editor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(scrollMode == .endless ? "Sections" : "Pages")
+                    Text(scrollMode == .endless || scrollMode == .canvas ? "Sections" : "Pages")
                         .font(FolioStyle.display(22))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -326,8 +339,8 @@ struct Editor: View {
 
     private func pageControls(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            if scrollMode == .endless {
-                Text("Endless paper")
+            if scrollMode == .endless || scrollMode == .canvas {
+                Text(scrollMode.label)
                     .font(.system(.caption, design: .rounded).weight(.semibold))
                     .padding(.horizontal, 12)
                     .frame(height: 34)
@@ -342,7 +355,7 @@ struct Editor: View {
             Button { redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 35, height: 40) }
                 .disabled(redoStack.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift]).accessibilityLabel("Redo").help("Redo")
             Spacer(minLength: 4)
-            if scrollMode != .endless {
+            if scrollMode != .endless && scrollMode != .canvas {
                 Button { appendPage() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
@@ -393,7 +406,9 @@ struct Editor: View {
             ScrollViewReader { reader in
                 ScrollView([.horizontal, .vertical]) {
                     Group {
-                        if scrollMode == .paged {
+                        if scrollMode == .canvas {
+                            freeCanvas(width: width, viewport: area.size)
+                        } else if scrollMode == .paged {
                             sheet(page, index: pageIndex, width: width)
                         } else {
                             LazyVStack(spacing: scrollMode == .endless ? 0 : 14) {
@@ -413,15 +428,25 @@ struct Editor: View {
                             }
                         }
                     }
-                    .padding(14)
+                    .padding(scrollMode == .canvas ? 0 : 14)
                     .frame(minWidth: area.size.width)
                     #if os(iOS)
                     .background {
-                        if pencilWriting && tool != .text && tool != .hand { FingerScroll() }
+                        if pencilWriting || tool == .hand || tool == .text {
+                            FingerScroll(fingersOnly: pencilWriting && tool != .hand && tool != .text, zoom: $zoom)
+                        }
                     }
                     #endif
                 }
+                .defaultScrollAnchor(scrollMode == .canvas ? .center : .topLeading)
                 .coordinateSpace(name: paperViewport)
+                #if os(macOS)
+                .simultaneousGesture(MagnifyGesture().onChanged { gesture in
+                    let start = pinchStart ?? zoom
+                    pinchStart = start
+                    zoom = pageZoom(start * gesture.magnification)
+                }.onEnded { _ in pinchStart = nil })
+                #endif
                 .onPreferenceChange(PageFrames.self) { frames in
                     let focus = area.size.height * 0.55
                     func distance(_ frame: CGRect) -> CGFloat {
@@ -434,11 +459,20 @@ struct Editor: View {
                         unfilledPaper.append(Leaf(stock: sheet(at: sheetCount - 1).stock))
                     }
                 }
-                .onChange(of: pageJump) { _, target in
-                    guard let target else { return }
-                    if scrollMode != .paged { reader.scrollTo(target, anchor: .topLeading) }
+                .task(id: pageJump) {
+                    guard let target = pageJump else { return }
+                    if scrollMode == .canvas {
+                        reader.scrollTo("canvas-placement", anchor: .center)
+                    } else if scrollMode == .continuous || scrollMode == .endless {
+                        reader.scrollTo(target, anchor: .topLeading)
+                    }
                     pageJump = nil
                 }
+                #if os(macOS)
+                .onChange(of: zoom) { _, _ in
+                    if scrollMode == .canvas { reader.scrollTo(page.id, anchor: .center) }
+                }
+                #endif
                 .onChange(of: scrollMode) { _, mode in
                     finish(false)
                     clearSelection()
@@ -461,16 +495,65 @@ struct Editor: View {
         }
     }
 
-    private func sheet(_ leaf: Leaf, index: Int, width: CGFloat) -> some View {
+    private func freeCanvas(width: CGFloat, viewport: CGSize) -> some View {
+        let viewportSpace = paperViewport
+        let size = CGSize(width: width, height: width * 792 / 612)
+        let positions = CanvasTile.positions(for: book.pages)
+        let saved = Dictionary(uniqueKeysWithValues: positions.enumerated().map { ($1, $0) })
+        let drafts = Dictionary(uniqueKeysWithValues: canvasDrafts.enumerated().compactMap { entry in
+            entry.element.canvasTile.map { ($0, book.pages.count + entry.offset) }
+        })
+        let focus = pageJump.flatMap { id in book.pages.firstIndex { $0.id == id } }.map { positions[$0] }
+        let side = CGFloat(2 * CanvasTile.radius + 1)
+        return ZStack(alignment: .topLeading) {
+            ForEach(canvasWindow.tiles, id: \.self) { cell in
+                if let index = saved[cell] ?? drafts[cell] {
+                    let leaf = sheet(at: index)
+                    let offset = cell.offset(in: size)
+                    sheet(leaf, index: index, width: width, tile: cell)
+                        .offset(x: offset.width, y: offset.height)
+                        .id(leaf.id)
+                }
+            }
+            if let focus {
+                let offset = focus.offset(in: size)
+                Color.clear.frame(width: size.width, height: size.height)
+                    .position(x: offset.width + size.width / 2, y: offset.height + size.height / 2)
+                    .allowsHitTesting(false)
+                    .id("canvas-placement")
+            }
+        }
+        .frame(width: size.width * side, height: size.height * side, alignment: .topLeading)
+        .background(FolioStyle.sheet)
+        .onGeometryChange(for: CanvasWindow.self) { geometry in
+            let origin = geometry.frame(in: .named(viewportSpace)).origin
+            return CanvasWindow(viewport: CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: viewport), tile: size)
+        } action: { window in
+            canvasWindow = window
+            let known = Set(positions).union(drafts.keys)
+            canvasDrafts.append(contentsOf: window.tiles.filter { !known.contains($0) }.map { Leaf(stock: .dots, canvasTile: $0) })
+            if let id = pageJump, let index = sheetIndex(id: id) {
+                pageIndex = index
+            } else if let index = saved[window.focus] {
+                pageIndex = index
+            } else if let offset = canvasDrafts.firstIndex(where: { $0.canvasTile == window.focus }) {
+                pageIndex = book.pages.count + offset
+            }
+        }
+    }
+
+    private func sheet(_ leaf: Leaf, index: Int, width: CGFloat, tile: CanvasTile? = nil) -> some View {
         let scale = width / leaf.size.width
-        let endless = scrollMode == .endless
-        let precedingPaperHeight = endless ? CGFloat(index) * leaf.size.height : nil
+        let endless = scrollMode == .endless || tile != nil
+        let precedingPaperHeight = tile.map { CGFloat($0.row) * leaf.size.height }
+            ?? (endless && index > 0 ? CGFloat(index) * leaf.size.height : nil)
+        let precedingPaperWidth = tile.map { CGFloat($0.column) * leaf.size.width }
         let graphs = (leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }
         return ZStack {
-            let visible = visiblePage(leaf)
+            let visible = visiblePage(leaf, dots: tile != nil)
             let background = leaf.pdfPage.flatMap { source?.page(at: $0) }
             #if os(iOS)
-            WritingPage(page: visible, source: background, precedingPaperHeight: precedingPaperHeight)
+            WritingPage(page: visible, source: background, precedingPaperHeight: precedingPaperHeight, precedingPaperWidth: precedingPaperWidth)
             if let movingPlot, movingPlot.pageID == leaf.id,
                graphs.contains(where: { $0.id == movingPlot.linkID && $0.revision == movingPlot.revision }) {
                 MovingGraphInk(preview: plotPreview, scale: scale, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
@@ -487,7 +570,7 @@ struct Editor: View {
                 .allowsHitTesting(tool.isInkTool || (tool == .hand && !graphs.isEmpty))
                 .accessibilityHidden(!tool.isInkTool)
             #else
-            PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background, precedingPaperHeight: precedingPaperHeight)
+            PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background, precedingPaperHeight: precedingPaperHeight, precedingPaperWidth: precedingPaperWidth)
             #endif
             if tool == .text {
                 ZStack(alignment: .topLeading) {
@@ -594,8 +677,9 @@ struct Editor: View {
         }
     }
 
-    private func visiblePage(_ leaf: Leaf) -> Leaf {
+    private func visiblePage(_ leaf: Leaf, dots: Bool) -> Leaf {
         var visible = leaf
+        if dots, leaf.stock != .midnight { visible.stock = .dots }
         #if os(iOS)
         if let movingPlot, movingPlot.pageID == leaf.id,
            let ids = leaf.mathLinks?.first(where: { $0.id == movingPlot.linkID && $0.revision == movingPlot.revision })?.graph?.ids {
@@ -977,6 +1061,11 @@ struct Editor: View {
         redoStack = []
         if index < book.pages.count {
             book.pages[index] = next
+        } else if scrollMode == .canvas {
+            let focus = page.id
+            book.pages.append(next)
+            canvasDrafts.remove(at: index - (book.pages.count - 1))
+            pageIndex = sheetIndex(id: focus) ?? 0
         } else {
             // Keep extra paper transient until it is edited. Retain any intervening
             // space, with stable sheet IDs, when that ink or text becomes part of the book.
