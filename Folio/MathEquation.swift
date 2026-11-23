@@ -110,7 +110,8 @@ struct MathFunction {
         self.usesResidual = usesResidual
     }
 
-    func samples(in range: ClosedRange<Double>) -> [[CGPoint]] {
+    func samples(in range: ClosedRange<Double>, output: ClosedRange<Double>? = nil) -> [[CGPoint]] {
+        let visible = output ?? range
         let step = (range.upperBound - range.lowerBound) / 240
         var x = range.lowerBound
         let function = NumericExpression(expression, symbols: [.variable(argument): { _ in x }])
@@ -118,9 +119,9 @@ struct MathFunction {
         var segment = [CGPoint]()
         for column in 0...240 {
             x = range.lowerBound + Double(column) * step
-            if let y = try? function.evaluate(), y.isFinite, range.contains(y) {
+            if let y = try? function.evaluate(), y.isFinite, visible.contains(y) {
                 // A pole sampled on either side can look like a line across the graph.
-                if let last = segment.last, abs(y - last.y) > (range.upperBound - range.lowerBound) / 2 {
+                if let last = segment.last, abs(y - last.y) > (visible.upperBound - visible.lowerBound) / 2 {
                     if segment.count > 1 { segments.append(segment) }
                     segment = []
                 }

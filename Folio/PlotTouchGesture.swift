@@ -7,6 +7,7 @@ enum PlotTouchUpdate {
     case preview(PlotChange)
     case commit(PlotChange)
     case cancel(UUID)
+    case open(NotebookPlot)
 }
 
 @Observable final class PlotPreview {
@@ -40,6 +41,8 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private var span: CGFloat = 0
     private var translation = CGSize.zero
     private var magnification: CGFloat = 1
+    private var tapped = false
+    private var singleTouch = true
 
     init() {
         super.init(target: nil, action: nil)
@@ -88,6 +91,7 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
         for touch in incoming {
             if fingers.count < 2 { fingers.append(touch) } else { ignore(touch, for: event) }
         }
+        if fingers.count > 1 { singleTouch = false }
         (center, span) = geometry()
     }
 
@@ -114,7 +118,12 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
         advance()
         fingers.removeAll { touches.contains($0) }
         if fingers.isEmpty {
-            state = state == .possible ? .failed : .ended
+            if state == .possible {
+                tapped = singleTouch && canvas?.drawingPolicy == .pencilOnly
+                state = tapped ? .recognized : .failed
+            } else {
+                state = .ended
+            }
         } else {
             (center, span) = geometry()
         }
@@ -130,7 +139,8 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
         case .began, .changed:
             onUpdate?(.preview(plot.transform(translation: translation, magnification: magnification)))
         case .ended:
-            onUpdate?(.commit(plot.transform(translation: translation, magnification: magnification)))
+            if tapped { onUpdate?(.open(plot)) }
+            else { onUpdate?(.commit(plot.transform(translation: translation, magnification: magnification))) }
         case .cancelled: onUpdate?(.cancel(plot.linkID))
         default: break
         }
@@ -142,6 +152,8 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
         fingers.removeAll()
         translation = .zero
         magnification = 1
+        tapped = false
+        singleTouch = true
     }
 }
 #endif

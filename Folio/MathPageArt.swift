@@ -3,14 +3,18 @@ import CoreText
 import Foundation
 
 struct MathPlot {
+    static let paperInset: CGFloat = 26
     let function: MathFunction
     let limit: Double
+    let center: CGPoint
     let segments: [[CGPoint]]
 
-    init(function: MathFunction, limit: Double = 10) {
+    init(function: MathFunction, limit: Double = 10, center: CGPoint = .zero) {
         self.function = function
         self.limit = limit
-        segments = function.samples(in: -limit...limit)
+        self.center = center
+        segments = function.samples(in: (center.x - limit)...(center.x + limit),
+                                    output: (center.y - limit)...(center.y + limit))
     }
 }
 
@@ -76,6 +80,7 @@ extension Leaf {
 
 extension MathPlot {
     func strokes(side: CGFloat, dark: Bool, legacyStyle: Bool = false) -> [Mark] {
+        if !legacyStyle { return sketchStrokes(side: side, dark: dark) }
         let axis: Pigment = dark ? .snow : .graphite
         let curve: Pigment = dark ? .sky : .ocean
         let middle = side / 2
@@ -91,29 +96,15 @@ extension MathPlot {
             line([CGPoint(x: 0, y: middle), CGPoint(x: side, y: middle)], color: axis, width: 1.25),
             line([CGPoint(x: middle, y: 0), CGPoint(x: middle, y: side)], color: axis, width: 1.25)
         ]
-        if !legacyStyle {
-            let grid = Pigment(rawValue: dark ? "#424156" : "#DED6DE") ?? axis
-            var ruling: [Mark] = []
-            for fraction in [0.0, 0.25, 0.75, 1.0] {
-                let p = side * fraction
-                ruling.append(line([CGPoint(x: p, y: 0), CGPoint(x: p, y: side)], color: grid, width: 0.7))
-                ruling.append(line([CGPoint(x: 0, y: p), CGPoint(x: side, y: p)], color: grid, width: 0.7))
-            }
-            marks.insert(contentsOf: ruling, at: 0)
-        }
         for position in [CGFloat(0), side / 4, side * 3 / 4, side] {
             marks.append(line([CGPoint(x: position, y: middle - 3), CGPoint(x: position, y: middle + 3)], color: axis, width: 1.25))
             marks.append(line([CGPoint(x: middle - 3, y: position), CGPoint(x: middle + 3, y: position)], color: axis, width: 1.25))
         }
         let number = limit.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...3)))
-        let labelWidth = CGFloat(number.count) * captionSize * 0.9
-        let rightInset = legacyStyle ? 14 : max(14, labelWidth)
-        let topInset = legacyStyle ? 16 : max(16, labelWidth + 5)
-        let bottomInset = legacyStyle ? 19 : max(19, labelWidth + captionSize + 5)
         marks += caption("-" + number, x: 0, y: middle + 7)
-        marks += caption(number, x: side - rightInset, y: middle + 7)
-        marks += caption(number, x: middle - topInset, y: 0)
-        marks += caption("-" + number, x: middle - bottomInset, y: side - 7)
+        marks += caption(number, x: side - 14, y: middle + 7)
+        marks += caption(number, x: middle - 16, y: 0)
+        marks += caption("-" + number, x: middle - 19, y: side - 7)
         marks += caption(function.argument, x: side + 5, y: middle - 4)
         marks += caption(function.output, x: middle + 6, y: -5)
         marks += caption("0", x: middle + 5, y: middle + 7)
@@ -124,6 +115,60 @@ extension MathPlot {
         }
         return marks
     }
+    private func sketchStrokes(side: CGFloat, dark: Bool) -> [Mark] {
+        let axis = Pigment(rawValue: dark ? "#EADDF4" : "#514461") ?? .graphite
+        let grid = Pigment(rawValue: dark ? "#464057" : "#E8DCEB") ?? .graphite
+        let wash = Pigment(rawValue: dark ? "#594967" : "#E9D4EF") ?? .rose
+        let curve = Pigment(rawValue: dark ? "#FFC4DD" : "#895081") ?? .rose
+        let inset = Self.paperInset
+        let width = side - 2 * inset
+        let edge = side - inset
+        func path(_ points: [CGPoint], _ color: Pigment, width: CGFloat) -> Mark {
+            Mark(points: points, pigment: color, width: width, highlighted: false, generatedMath: true)
+        }
+        func note(_ text: String, x: CGFloat, y: CGFloat, centered: Bool = false) -> [Mark] {
+            let marks = MathLettering.strokes(text, height: 8, width: 1.05, pigment: axis)
+            let bounds = MathInkRow.bounds(of: marks)
+            let left = max(1, min(x - (centered ? bounds.midX : 0), side - bounds.maxX))
+            return marks.map { $0.translated(by: CGSize(width: left, height: y)) }
+        }
+        func number(_ value: Double) -> String {
+            value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...3)))
+        }
+        var marks: [Mark] = []
+        // End marks keep the little paper square's placement stable while panning.
+        for step in 0...8 {
+            let p = inset + width * CGFloat(step) / 8
+            marks.append(path([CGPoint(x: inset, y: p), CGPoint(x: edge, y: p)], grid, width: 0.65))
+            marks.append(path([CGPoint(x: p, y: inset), CGPoint(x: p, y: edge)], grid, width: 0.65))
+        }
+        let zeroX = inset + width * (1 - center.x / limit) / 2
+        let zeroY = inset + width * (1 + center.y / limit) / 2
+        if (inset...edge).contains(zeroX) {
+            marks.append(path([CGPoint(x: zeroX - 0.25, y: inset), CGPoint(x: zeroX + 0.25, y: edge)], axis, width: 1.25))
+        }
+        if (inset...edge).contains(zeroY) {
+            marks.append(path([CGPoint(x: inset, y: zeroY + 0.25), CGPoint(x: edge, y: zeroY - 0.25)], axis, width: 1.25))
+        }
+        for segment in segments {
+            let points = segment.map { CGPoint(x: inset + width * (1 + ($0.x - center.x) / limit) / 2,
+                                                y: inset + width * (1 - ($0.y - center.y) / limit) / 2) }
+            marks.append(path(points, wash, width: 5.2))
+            var stroke = path(points, curve, width: 2.6)
+            stroke.pressures = points.indices.map { 1 + 0.16 * sin(Double($0) / 5) }
+            marks.append(stroke)
+        }
+        marks += note(number(center.x - limit), x: inset, y: edge + 4, centered: true)
+        marks += note(number(center.x + limit), x: edge, y: edge + 4, centered: true)
+        marks += note(number(center.y + limit), x: inset / 2, y: inset - 4, centered: true)
+        marks += note(number(center.y - limit), x: inset / 2, y: edge - 7, centered: true)
+        marks += note(function.output, x: side / 2, y: 5, centered: true)
+        marks += note(function.argument, x: side / 2, y: edge + 4, centered: true)
+        marks.append(path([.zero, CGPoint(x: side, y: 0), CGPoint(x: side, y: side),
+                           CGPoint(x: 0, y: side), .zero], grid, width: 0.65))
+        return marks
+    }
+
 }
 
 private enum MathLettering {
