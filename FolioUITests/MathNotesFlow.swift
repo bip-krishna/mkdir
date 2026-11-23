@@ -42,6 +42,34 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
     }
 
+    func testPreservesAHandwrittenDecimalPoint() throws {
+        let (app, paper) = try notebook()
+        // 7.7 + 7, with a small point between the first two sevens.
+        for x in [0.238, 0.290, 0.386] {
+            line(on: paper, x, 0.309, x + 0.031, 0.310)
+            line(on: paper, x + 0.031, 0.310, x + 0.009, 0.352)
+        }
+        line(on: paper, 0.275, 0.350, 0.277, 0.350)
+        line(on: paper, 0.337, 0.330, 0.364, 0.332)
+        line(on: paper, 0.350, 0.320, 0.350, 0.343)
+        equals(on: paper, x: 0.438)
+
+        let suggestion = app.buttons["insertHandwrittenMath"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 12))
+        if suggestion.label == "Review math" {
+            suggestion.tap()
+            let result = app.staticTexts["mathAnswer"]
+            XCTAssertTrue(result.waitForExistence(timeout: 5))
+            XCTAssertEqual(result.label, "= 14.7")
+            app.buttons["insertMathResult"].tap()
+        } else {
+            XCTAssertEqual(suggestion.label, "Insert result 14.7")
+            suggestion.tap()
+        }
+        XCTAssertTrue(waitForMath("Answer 14.7", on: paper))
+        capture("Handwritten decimal recognized", app: app)
+    }
+
     func testWrittenEquationOffersPlotAndAddsItToPage() throws {
         let (app, paper) = try notebook()
         // y = x. The last stroke arrives after both strokes of the equals sign.

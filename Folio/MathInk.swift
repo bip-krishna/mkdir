@@ -102,7 +102,7 @@ struct MathInkRow: Sendable {
         guard !leftStrokes.isEmpty else { return nil }
         let source = leftStrokes + nearby.compactMap { bars.contains($0.0.id) ? $0.0 : nil } + rightStrokes
         let bounds = bounds(of: source)
-        guard bounds.width <= 550 else { return nil }
+        guard source.count <= 128, bounds.width <= 550 else { return nil }
         return Self(expression: leftStrokes, rightSide: rightStrokes, source: source, bounds: bounds, hasEquals: true)
     }
 

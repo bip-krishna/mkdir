@@ -73,6 +73,22 @@ struct MathNotesTests {
         }
     }
 
+    @Test func raisedStrokesDoNotMaskTheOperatorAfterTheBase() throws {
+        let base = line([(30, 30), (32, 58)])
+        let exponent = line([(40, 20), (51, 24), (41, 34), (54, 34)])
+        let bar = line([(63, 46), (76, 46)])
+        let stem = line([(70, 39), (70, 53)])
+        let nextCap = line([(84, 34), (99, 34)])
+        let next = line([(99, 34), (90, 56)])
+        let parts = try #require(MathInkOperators.parts(in: [base, exponent, bar, stem, nextCap, next]))
+        guard case .ink(let left) = parts.first, case .symbol(let symbol) = parts[1] else {
+            Issue.record("Expected a base with an exponent and a following operator.")
+            return
+        }
+        #expect(left.map(\.id) == [base.id, exponent.id])
+        #expect(symbol == "+")
+    }
+
     @Test func operatorEvidenceOutranksDroppedPunctuationButReviewsDisputedDigits() {
         let missingDecimal = MathReading(native: "2 + 15", optical: "2 + 15", guided: ["2 + 1.5"])
         #expect(missingDecimal.input == "2 + 1.5")

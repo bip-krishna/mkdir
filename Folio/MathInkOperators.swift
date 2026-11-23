@@ -49,9 +49,15 @@ enum MathInkOperators {
         let separated = separators.filter { symbol, box, ids in
             let others = strokes.filter { !ids.contains($0.mark.id) }
             let leeway = symbol == "." ? 0.5 : 1.6
-            let before = others.filter { $0.box.maxX <= box.minX + leeway && $0.box.midX < box.midX }
+            // Use the body of the adjacent glyph. A cap stroke or a raised
+            // exponent can be closer to the operator than the base glyph.
+            let glyphs = others.filter { _, ink in
+                ink.height >= max(4, height * 0.22)
+                    && (symbol == "." || abs(ink.midY - box.midY) <= max(5, ink.height * 0.58))
+            }
+            let before = glyphs.filter { $0.box.maxX <= box.minX + leeway && $0.box.midX < box.midX }
                 .max { $0.box.maxX < $1.box.maxX }
-            let after = others.filter { $0.box.minX >= box.maxX - leeway && $0.box.midX > box.midX }
+            let after = glyphs.filter { $0.box.minX >= box.maxX - leeway && $0.box.midX > box.midX }
                 .min { $0.box.minX < $1.box.minX }
             guard let before, let after, !others.contains(where: { mark, ink in
                 mark.id != before.mark.id && mark.id != after.mark.id
