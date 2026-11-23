@@ -51,6 +51,58 @@ struct MathNotesTests {
         #expect(MathInkRow.recentEquation(marks + [line([(75, 80), (88, 101)])]) == nil)
     }
 
+    @Test func strokeLayoutKeepsHandwrittenPunctuation() throws {
+        let first = line([(19, 20), (26, 43)])
+        let last = line([(60, 20), (67, 43)])
+        let bar = line([(36, 31), (48, 32)])
+        let stem = line([(42, 24), (43, 39)])
+        let above = line([(42, 24)])
+        let below = line([(42, 39)])
+        let decimal = line([(44, 41)])
+
+        for (operators, symbol): ([Mark], Character) in [
+            ([bar, stem], "+"), ([bar], "-"), ([bar, above, below], "/"), ([decimal], ".")
+        ] {
+            let parts = try #require(MathInkOperators.parts(in: [first, last] + operators))
+            #expect(parts.count == 3)
+            if case .symbol(let actual) = parts[1] {
+                #expect(actual == symbol)
+            } else {
+                Issue.record("The punctuation should be a distinct token.")
+            }
+        }
+    }
+
+    @Test func operatorEvidenceOutranksDroppedPunctuationButReviewsDisputedDigits() {
+        let missingDecimal = MathReading(native: "2 + 15", optical: "2 + 15", guided: ["2 + 1.5"])
+        #expect(missingDecimal.input == "2 + 1.5")
+        #expect(!missingDecimal.needsReview)
+        let differentDigit = MathReading(native: "2 + 1.5", optical: "2 + 7.5", guided: ["2 + 1.5"])
+        #expect(differentDigit.needsReview)
+        #expect(differentDigit.alternatives.contains("2 + 7.5"))
+    }
+
+    @Test func equalsCanBeSlantedAndFinishedAfterTheRightSide() throws {
+        let left = line([(20, 48), (31, 25), (31, 52)])
+        let top = line([(45, 34), (63, 37)])
+        let right = line([(77, 30), (96, 28), (83, 52)])
+        let bottom = line([(46, 43), (65, 46)])
+        let row = try #require(MathInkRow.recentEquation([left, top, right, bottom]))
+        #expect(row.expression.map(\.id) == [left.id])
+        #expect(row.rightSide.map(\.id) == [right.id])
+        #expect(row.hasEquals)
+    }
+
+    @Test func distantNotesAndLetterStemsDoNotBecomeAnEqualsSign() {
+        let left = line([(22, 28), (29, 50)])
+        let top = line([(43, 29), (60, 29)])
+        let bottom = line([(43, 39), (60, 39)])
+        let stem = line([(44, 29), (44, 51)])
+        #expect(MathInkRow.recentEquation([left, top, bottom, stem]) == nil)
+        let note = line([(82, 133), (94, 147)])
+        #expect(MathInkRow.recentEquation([left, top, bottom, note]) == nil)
+    }
+
     @Test func raisedDigitsAreSeparatedFromBaselineWriting() throws {
         let base = line([(30, 24), (43, 49), (50, 24)])
         let raised = line([(54, 14), (60, 12), (63, 17), (54, 23), (64, 23)])
