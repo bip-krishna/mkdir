@@ -856,9 +856,11 @@ struct Editor: View {
             guard let graph = math.graph else { return false }
             let old = link.graph
             leaf.ink?.removeAll { old?.ids.contains($0.id) == true }
-            guard let marks = leaf.mathGraph(MathPlot(function: graph, limit: limit, center: link.plotCenter ?? .zero), for: prompt.row, previousBounds: old?.bounds) else { return false }
+            let plot = old == nil ? MathPlot.fitting(graph, preferred: limit)
+                : MathPlot(function: graph, limit: limit, center: link.plotCenter ?? .zero)
+            guard let marks = leaf.mathGraph(plot, for: prompt.row, previousBounds: old?.bounds) else { return false }
             leaf.ink = (leaf.ink ?? []) + marks
-            link.plotLimit = limit
+            link.plotLimit = plot.limit
             link.graph = .init(marks)
         case .update(_, let limit): link.plotLimit = limit
         }

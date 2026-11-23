@@ -202,7 +202,7 @@ extension Leaf {
                 }
                 if matched == nil, link.graph == nil, let function = math.graph {
                     for limit in [10.0, 5.0, 20.0] {
-                        if let plot = match(replay.mathGraph(MathPlot(function: function, limit: limit), for: row, legacyStyle: true)) {
+                        if let plot = match(replay.mathGraph(MathPlot(function: function, limit: limit, legacy: true), for: row, legacyStyle: true)) {
                             matched = plot
                             link.graph = .init(plot)
                             link.plotLimit = limit

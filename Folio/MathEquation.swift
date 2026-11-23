@@ -1,6 +1,21 @@
 import Expression
 import Foundation
 
+private enum PlotFunctions {
+    static let unary: [String: @Sendable (Double) -> Double] = [
+        "sqrt": sqrt, "cbrt": cbrt, "abs": abs, "sin": sin, "cos": cos, "tan": tan,
+        "asin": asin, "acos": acos, "atan": atan, "sinh": sinh, "cosh": cosh, "tanh": tanh,
+        "log": log, "ln": log, "log2": log2, "log10": log10, "exp": exp
+    ]
+    static let names = Set(unary.keys).union(["pow"])
+
+    static var numericSymbols: [NumericExpression.Symbol: NumericExpression.SymbolEvaluator] {
+        Dictionary(uniqueKeysWithValues: unary.map { name, evaluate in
+            (.function(name, arity: .exactly(1)), { evaluate($0[0]) })
+        })
+    }
+}
+
 struct PageMath {
     let answer: String?
     let message: String?
@@ -19,9 +34,9 @@ struct PageMath {
         // An explicit function signature also specifies the axis for a constant function.
         for (signature, body) in [(sides[0], sides[1]), (sides[1], sides[0])] {
             if let match = signature.wholeMatch(of: /([\p{L}]+)\s*\(\s*([\p{L}]+)\s*\)/),
-               !Self.functions.contains(String(match.1)), let expression = Self.algebra(body) {
+               !PlotFunctions.names.contains(String(match.1)), let expression = Self.algebra(body) {
                 let name = String(match.1), argument = String(match.2)
-                guard name != argument, argument != "pi", !Self.functions.contains(argument),
+                guard name != argument, argument != "pi", !PlotFunctions.names.contains(argument),
                       let graph = MathFunction(expression: expression, output: name, argument: argument,
                                                title: signature + " = " + body, usesResidual: false) else { return nil }
                 self.init(answer: nil, graph: graph, isEquation: true)
@@ -57,22 +72,20 @@ struct PageMath {
         self.isEquation = isEquation
     }
 
-    private static let functions: Set<String> = ["sqrt", "abs", "sin", "cos", "tan", "log", "log10", "exp", "pow"]
-
     fileprivate static func isName(_ text: String) -> Bool {
-        !text.isEmpty && text.allSatisfy(\.isLetter) && text != "pi" && !functions.contains(text)
+        !text.isEmpty && text.allSatisfy(\.isLetter) && text != "pi" && !PlotFunctions.names.contains(text)
     }
 
     private static func algebra(_ input: String) -> String? {
         guard input.range(of: #"^[\p{L}0-9.,+*/^() -]+\z"#, options: .regularExpression) != nil else { return nil }
         // Insert omitted multiplication without changing a function call or a named variable.
-        let tokens = input.matches(of: /log10|[\p{L}]+|[0-9.]+|[^\s]/).map { String($0.output) }
+        let tokens = input.matches(of: /log10|log2|[\p{L}]+|[0-9.]+|[^\s]/).map { String($0.output) }
         var result = ""
         var previous = ""
         for token in tokens {
             let beforeValue = previous.last?.isNumber == true || previous == ")" || isName(previous) || previous == "pi"
             let nextValue = token.first?.isLetter == true || token == "("
-            if beforeValue && nextValue && !functions.contains(previous) {
+            if beforeValue && nextValue && !PlotFunctions.names.contains(previous) {
                 // A multi-letter call must name a supported function.
                 if token == "(", isName(previous), previous.count > 1 { return nil }
                 result += "*"
@@ -110,29 +123,82 @@ struct MathFunction {
         self.usesResidual = usesResidual
     }
 
-    func samples(in range: ClosedRange<Double>, output: ClosedRange<Double>? = nil) -> [[CGPoint]] {
-        let visible = output ?? range
-        let step = (range.upperBound - range.lowerBound) / 240
-        var x = range.lowerBound
-        let function = NumericExpression(expression, symbols: [.variable(argument): { _ in x }])
+    var swapsAxes: Bool { output == "x" && argument == "y" && !usesResidual }
+    var horizontalLabel: String { swapsAxes ? output : argument }
+    var verticalLabel: String { swapsAxes ? argument : output }
+
+    func samples(in horizontal: ClosedRange<Double>, output vertical: ClosedRange<Double>? = nil,
+                 legacy: Bool = false) -> [[CGPoint]] {
+        let vertical = vertical ?? horizontal
+        let domain = swapsAxes && !legacy ? vertical : horizontal
+        let visible = swapsAxes && !legacy ? horizontal : vertical
+        var input = domain.lowerBound
+        var symbols = PlotFunctions.numericSymbols
+        if legacy {
+            // Beta 3 used the built-in symbols only. Its saved ink must replay exactly.
+            symbols = [:]
+        }
+        symbols[.variable(argument)] = { _ in input }
+        let function = NumericExpression(expression, symbols: symbols)
+        func value(at x: Double) -> CGPoint? {
+            input = x
+            guard let y = try? function.evaluate(), y.isFinite else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        let span = visible.upperBound - visible.lowerBound
+        let columns = legacy ? 240 : 360
+        let step = (domain.upperBound - domain.lowerBound) / Double(columns)
         var segments = [[CGPoint]]()
         var segment = [CGPoint]()
-        for column in 0...240 {
-            x = range.lowerBound + Double(column) * step
-            if let y = try? function.evaluate(), y.isFinite, visible.contains(y) {
-                // A pole sampled on either side can look like a line across the graph.
-                if let last = segment.last, abs(y - last.y) > (visible.upperBound - visible.lowerBound) / 2 {
-                    if segment.count > 1 { segments.append(segment) }
-                    segment = []
+        var previous: CGPoint?
+        func endSegment() {
+            if segment.count > 1 { segments.append(segment) }
+            segment.removeAll(keepingCapacity: true)
+        }
+        func intersection(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            let edge = min(visible.upperBound, max(visible.lowerBound, a.y))
+            return CGPoint(x: a.x + (b.x - a.x) * ((edge - a.y) / (b.y - a.y)), y: edge)
+        }
+        for column in 0...columns {
+            guard let point = value(at: domain.lowerBound + Double(column) * step) else {
+                endSegment()
+                previous = nil
+                continue
+            }
+            if legacy {
+                if visible.contains(point.y) {
+                    if let last = segment.last, abs(point.y - last.y) > span / 2 { endSegment() }
+                    segment.append(point)
+                } else { endSegment() }
+                continue
+            }
+            defer { previous = point }
+            if let previous, abs(point.y - previous.y) > span / 2 {
+                let middle = value(at: (previous.x + point.x) / 2)
+                let average = previous.y / 2 + point.y / 2
+                if middle.map({ abs($0.y - average) > span / 4 }) ?? true {
+                    endSegment()
+                    if visible.contains(point.y) { segment.append(point) }
+                    continue
                 }
-                segment.append(CGPoint(x: x, y: y))
-            } else if !segment.isEmpty {
-                if segment.count > 1 { segments.append(segment) }
-                segment = []
+            }
+            if visible.contains(point.y) {
+                if let previous, !visible.contains(previous.y) {
+                    let entry = intersection(previous, point)
+                    if entry != point { segment.append(entry) }
+                }
+                segment.append(point)
+            } else if let previous, visible.contains(previous.y) {
+                let exit = intersection(point, previous)
+                if exit != segment.last { segment.append(exit) }
+                endSegment()
+            } else if let previous, (previous.y < visible.lowerBound && point.y > visible.upperBound)
+                                  || (point.y < visible.lowerBound && previous.y > visible.upperBound) {
+                segments.append([intersection(previous, point), intersection(point, previous)])
             }
         }
-        if segment.count > 1 { segments.append(segment) }
-        return segments
+        endSegment()
+        return swapsAxes && !legacy ? segments.map { $0.map { CGPoint(x: $0.y, y: $0.x) } } : segments
     }
 
     private static func isSupported(_ symbol: NumericExpression.Symbol) -> Bool {
@@ -141,7 +207,7 @@ struct MathFunction {
         case .infix(let name): ["+", "-", "*", "/"].contains(name)
         case .prefix(let name): ["+", "-"].contains(name)
         case .function(let name, let arity):
-            (["sqrt", "abs", "sin", "cos", "tan", "log", "log10", "exp"].contains(name) && arity == .exactly(1)) ||
+            (PlotFunctions.unary[name] != nil && arity == .exactly(1)) ||
                 (name == "pow" && arity == .exactly(2))
         default: false
         }
@@ -156,7 +222,7 @@ private struct Quadratic {
     private enum Unsupported: Error { case expression }
 
     static func evaluate(_ input: ParsedExpression, variable: String) -> Self? {
-        let expression = AnyExpression(input, options: .pureSymbols, constants: [variable: Self(b: 1)], symbols: [
+        var symbols: [AnyExpression.Symbol: AnyExpression.SymbolEvaluator] = [
             .infix("+"): combine { $0.adding($1) },
             .infix("-"): combine { $0.adding($1.scaled(by: -1)) },
             .prefix("-"): { try polynomial($0[0]).scaled(by: -1) },
@@ -166,16 +232,12 @@ private struct Quadratic {
                 guard rhs.a == 0, rhs.b == 0, rhs.c != 0 else { throw Unsupported.expression }
                 return lhs.scaled(by: 1 / rhs.c)
             },
-            .function("pow", arity: .exactly(2)): combine(power),
-            .function("sqrt", arity: .exactly(1)): constant(sqrt),
-            .function("abs", arity: .exactly(1)): constant(abs),
-            .function("sin", arity: .exactly(1)): constant(sin),
-            .function("cos", arity: .exactly(1)): constant(cos),
-            .function("tan", arity: .exactly(1)): constant(tan),
-            .function("log", arity: .exactly(1)): constant(log),
-            .function("log10", arity: .exactly(1)): constant(log10),
-            .function("exp", arity: .exactly(1)): constant(exp)
-        ])
+            .function("pow", arity: .exactly(2)): combine(power)
+        ]
+        for (name, evaluate) in PlotFunctions.unary {
+            symbols[.function(name, arity: .exactly(1))] = constant(evaluate)
+        }
+        let expression = AnyExpression(input, options: .pureSymbols, constants: [variable: Self(b: 1)], symbols: symbols)
         guard let value: Any = try? expression.evaluate(),
               let result = try? polynomial(value),
               [result.a, result.b, result.c].allSatisfy(\.isFinite) else { return nil }

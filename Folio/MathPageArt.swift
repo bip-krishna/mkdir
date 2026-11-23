@@ -9,13 +9,24 @@ struct MathPlot {
     let center: CGPoint
     let segments: [[CGPoint]]
 
-    init(function: MathFunction, limit: Double = 10, center: CGPoint = .zero) {
+    init(function: MathFunction, limit: Double = 10, center: CGPoint = .zero, legacy: Bool = false) {
         self.function = function
         self.limit = limit
         self.center = center
         segments = function.samples(in: (center.x - limit)...(center.x + limit),
-                                    output: (center.y - limit)...(center.y + limit))
+                                    output: (center.y - limit)...(center.y + limit), legacy: legacy)
     }
+
+    static func fitting(_ function: MathFunction, preferred: Double) -> Self {
+        let plot = Self(function: function, limit: preferred)
+        if !plot.segments.isEmpty { return plot }
+        for limit in PlotScale.levels where limit > preferred {
+            let candidate = Self(function: function, limit: limit)
+            if !candidate.segments.isEmpty { return candidate }
+        }
+        return plot
+    }
+
 }
 
 extension Leaf {
@@ -79,8 +90,8 @@ extension Leaf {
 }
 
 extension MathPlot {
-    func strokes(side: CGFloat, dark: Bool, legacyStyle: Bool = false) -> [Mark] {
-        if !legacyStyle { return sketchStrokes(side: side, dark: dark) }
+    func strokes(side: CGFloat, dark: Bool, legacyStyle: Bool = false, includeCurve: Bool = true) -> [Mark] {
+        if !legacyStyle { return sketchStrokes(side: side, dark: dark, includeCurve: includeCurve) }
         let axis: Pigment = dark ? .snow : .graphite
         let curve: Pigment = dark ? .sky : .ocean
         let middle = side / 2
@@ -115,11 +126,15 @@ extension MathPlot {
         }
         return marks
     }
-    private func sketchStrokes(side: CGFloat, dark: Bool) -> [Mark] {
+    static func curvePigments(dark: Bool) -> (ink: Pigment, wash: Pigment) {
+        (Pigment(rawValue: dark ? "#FFC4DD" : "#895081") ?? .rose,
+         Pigment(rawValue: dark ? "#594967" : "#E9D4EF") ?? .rose)
+    }
+
+    private func sketchStrokes(side: CGFloat, dark: Bool, includeCurve: Bool) -> [Mark] {
         let axis = Pigment(rawValue: dark ? "#EADDF4" : "#514461") ?? .graphite
         let grid = Pigment(rawValue: dark ? "#464057" : "#E8DCEB") ?? .graphite
-        let wash = Pigment(rawValue: dark ? "#594967" : "#E9D4EF") ?? .rose
-        let curve = Pigment(rawValue: dark ? "#FFC4DD" : "#895081") ?? .rose
+        let (curve, wash) = Self.curvePigments(dark: dark)
         let inset = Self.paperInset
         let width = side - 2 * inset
         let edge = side - inset
@@ -150,7 +165,7 @@ extension MathPlot {
         if (inset...edge).contains(zeroY) {
             marks.append(path([CGPoint(x: inset, y: zeroY + 0.25), CGPoint(x: edge, y: zeroY - 0.25)], axis, width: 1.25))
         }
-        for segment in segments {
+        for segment in segments where includeCurve {
             let points = segment.map { CGPoint(x: inset + width * (1 + ($0.x - center.x) / limit) / 2,
                                                 y: inset + width * (1 - ($0.y - center.y) / limit) / 2) }
             marks.append(path(points, wash, width: 5.2))
@@ -162,8 +177,8 @@ extension MathPlot {
         marks += note(number(center.x + limit), x: edge, y: edge + 4, centered: true)
         marks += note(number(center.y + limit), x: inset / 2, y: inset - 4, centered: true)
         marks += note(number(center.y - limit), x: inset / 2, y: edge - 7, centered: true)
-        marks += note(function.output, x: side / 2, y: 5, centered: true)
-        marks += note(function.argument, x: side / 2, y: edge + 4, centered: true)
+        marks += note(function.verticalLabel, x: side / 2, y: 5, centered: true)
+        marks += note(function.horizontalLabel, x: side / 2, y: edge + 4, centered: true)
         marks.append(path([.zero, CGPoint(x: side, y: 0), CGPoint(x: side, y: side),
                            CGPoint(x: 0, y: side), .zero], grid, width: 0.65))
         return marks

@@ -42,6 +42,38 @@ struct MathEquationTests {
         #expect(segments.last?.allSatisfy { $0.x > 0 && $0.y > 0 } == true)
     }
 
+    @Test(arguments: [
+        ("v = t²", 2.0, 4.0), ("y = exp(x)", 0.0, 1.0), ("y = log10(x)", 10.0, 1.0),
+        ("y = ln(x)", 1.0, 0.0), ("y = cbrt(x)", -8.0, -2.0), ("y = acos(x)", 0.0, Double.pi / 2),
+        ("y = sinh(x)", 0.0, 0.0), ("y = log2(x)", 8.0, 3.0)
+    ])
+    func evaluatesGraphFunctions(input: String, x: Double, expected: Double) throws {
+        let function = try #require(PageMath(input)?.graph)
+        let curve = function.samples(in: (x - 1)...(x + 1), output: -10...10).flatMap { $0 }
+        #expect(curve.contains { abs($0.x - x) < 0.0001 && abs($0.y - expected) < 0.0001 })
+    }
+
+    @Test func clipsSteepCurvesAndKeepsGapsBetweenBranches() throws {
+        let steep = try #require(PageMath("y = 1000x")?.graph)
+        let segment = try #require(steep.samples(in: -10...10).first)
+        #expect(segment.first?.y == -10)
+        #expect(segment.last?.y == 10)
+
+        let tangent = try #require(PageMath("y = tan(x)")?.graph)
+        let branches = tangent.samples(in: -5...5, output: -6...6)
+        #expect(branches.count == 5)
+        #expect(branches.allSatisfy { branch in branch.last!.x - branch.first!.x < Double.pi })
+
+        let sideways = try #require(PageMath("x = y²")?.graph)
+        #expect(sideways.horizontalLabel == "x" && sideways.verticalLabel == "y")
+        #expect(sideways.samples(in: -10...10).flatMap { $0 }.contains { abs($0.x - 4) < 0.0001 && abs($0.y + 2) < 0.0001 })
+
+        let shifted = try #require(PageMath("y = x² + 100")?.graph)
+        let fitted = MathPlot.fitting(shifted, preferred: 10)
+        #expect(fitted.limit == 200 && !fitted.segments.isEmpty)
+        #expect(PageMath("x = log10(100)")?.answer == "x = 2")
+    }
+
     @Test func offersDistinctVariableReadingsForReview() {
         let reading = MathReading(native: "v=t", optical: "u=t", alternatives: ["V = T", "v=θ"])
         #expect(reading.needsReview)
