@@ -57,7 +57,8 @@ final class PlotTouchGesture: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         if let canvas, other === canvas.drawingGestureRecognizer { return canvas.drawingPolicy != .pencilOnly }
-        guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
+        guard let scroll = other.view as? UIScrollView,
+              other === scroll.panGestureRecognizer || other is NotebookPagePinch else { return false }
         return canvas?.isDescendant(of: scroll) == true
     }
 

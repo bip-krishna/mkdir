@@ -21,11 +21,12 @@ struct Leaf: Identifiable, Codable {
     var mathLinks: [LiveMathLink]?
     var pdfPage: Int?
     var pdfSize: CGSize?
+    var canvasTile: CanvasTile?
     var size: CGSize { pdfSize ?? CGSize(width: 612, height: 792) }
 }
 
 enum PageScrolling: String, CaseIterable, Codable, Identifiable {
-    case paged, continuous, endless
+    case paged, continuous, endless, canvas
 
     var id: Self { self }
     var label: String {
@@ -33,6 +34,7 @@ enum PageScrolling: String, CaseIterable, Codable, Identifiable {
         case .paged: "Page by page"
         case .continuous: "Continuous"
         case .endless: "Endless paper"
+        case .canvas: "Free canvas"
         }
     }
 }

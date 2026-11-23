@@ -60,6 +60,50 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertEqual(paper.label, "Drawing surface, 1 stroke")
     }
 
+    func testPinchesThePageAndWritesOnTwoDimensionalCanvas() throws {
+        let app = try notebook()
+        let paper = app.descendants(matching: .any)["pageCanvas"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 5))
+        let originalWidth = paper.frame.width
+        app.buttons["Hand"].tap()
+        let area = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.51))
+        app.windows.firstMatch.pinch(withScale: 1.6, velocity: 1)
+        app.buttons["Pen"].tap()
+        XCTAssertGreaterThan(paper.frame.width, originalWidth * 1.2)
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Fit width"].firstMatch.tap()
+
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Free canvas"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Free canvas"].waitForExistence(timeout: 5))
+        app.buttons["Hand"].tap()
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.72))
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.72))
+        right.press(forDuration: 0.05, thenDragTo: left, withVelocity: .fast, thenHoldForDuration: 0)
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.84))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.23))
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .fast, thenHoldForDuration: 0)
+        app.buttons["Pen"].tap()
+        let first = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        XCTAssertFalse(first.isHittable)
+        area.press(forDuration: 0.06, thenDragTo: area.withOffset(CGVector(dx: 38, dy: 16)))
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.isEnabled)
+        let savedTile = app.descendants(matching: .any)["pageCanvas-2"].firstMatch
+        XCTAssertEqual(savedTile.label, "Drawing surface, 1 stroke")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Free canvas with handwriting"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        app.buttons["Notebooks"].tap()
+        app.descendants(matching: .any)["book-pencil studies"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Free canvas"].waitForExistence(timeout: 5))
+        app.buttons["Page 2"].tap()
+        XCTAssertTrue(savedTile.waitForExistence(timeout: 5))
+        XCTAssertEqual(savedTile.label, "Drawing surface, 1 stroke")
+    }
+
     func testEndlessPaperExtendsAndOnlySavesEditedSpace() throws {
         let app = try notebook()
         func choose(_ mode: String) {

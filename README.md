@@ -63,6 +63,8 @@ On iPad, turn on **Page settings → Write with Apple Pencil** to write with the
 
 Under **Page settings → Scrolling**, choose **Continuous** to scroll directly between existing pages or **Page by page** to use page buttons and thumbnails. **Endless paper** extends a notebook as you scroll, with no gaps between sections. Folio saves the extra area once you edit it and exports the saved sections as PDF pages. A stroke that crosses a section boundary can be clipped. Existing PDFs offer Continuous and Page by page. [See Endless paper on iPad](docs/screenshots/ipad-endless-paper.png)
 
+Choose **Free canvas** in **Page settings → Scrolling** for dotted paper you can explore horizontally or vertically. Use **Hand** or Pencil-only writing to pan with a finger. Pinch the page with two fingers to zoom. On Mac, pinch with the trackpad. **Page settings → Page zoom** also offers fixed zoom levels. Folio saves the areas you edit and exports each saved area as a PDF page. Strokes that cross an area boundary can be clipped. [Free canvas on iPad](docs/screenshots/ipad-free-canvas.png)
+
 The pen and highlighter keep independent colors and widths. Tap a swatch or width dot for a quick change. The **+** color well opens the system color picker, and each brush remembers its most recent custom color. Open the brush options for the full palette and width slider. The floating pill uses Liquid Glass on iPadOS 26 and later. [iPad brush options](docs/screenshots/ipad-brush-options.png)
 
 - **Double tap** the side of Apple Pencil Pro or Apple Pencil (2nd generation). Choose **Switch Between Current Tool and Eraser** in iPad Settings to erase a stroke and double tap back to your writing tool.
