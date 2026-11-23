@@ -11,9 +11,10 @@ final class MathNotesFlow: XCTestCase {
         line(on: paper, 0.270, 0.31, 0.248, 0.352)
         line(on: paper, 0.292, 0.332, 0.319, 0.332)
         line(on: paper, 0.306, 0.322, 0.306, 0.342)
+        line(on: paper, 0.396, 0.327, 0.425, 0.329)
         line(on: paper, 0.341, 0.31, 0.372, 0.31)
         line(on: paper, 0.372, 0.31, 0.349, 0.352)
-        equals(on: paper, x: 0.396)
+        line(on: paper, 0.397, 0.337, 0.425, 0.339)
 
         let suggestion = app.buttons["insertHandwrittenMath"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 12))
@@ -39,6 +40,34 @@ final class MathNotesFlow: XCTestCase {
         capture("Updated handwritten answer", app: app)
         lasso(on: app, x: 0.452, y: 0.334)
         XCTAssertTrue(app.buttons["Delete selected ink"].waitForExistence(timeout: 6))
+    }
+
+    func testPreservesAHandwrittenDecimalPoint() throws {
+        let (app, paper) = try notebook()
+        // 7.7 + 7, with a small point between the first two sevens.
+        for x in [0.238, 0.290, 0.386] {
+            line(on: paper, x, 0.309, x + 0.031, 0.310)
+            line(on: paper, x + 0.031, 0.310, x + 0.009, 0.352)
+        }
+        line(on: paper, 0.275, 0.350, 0.277, 0.350)
+        line(on: paper, 0.337, 0.330, 0.364, 0.332)
+        line(on: paper, 0.350, 0.320, 0.350, 0.343)
+        equals(on: paper, x: 0.438)
+
+        let suggestion = app.buttons["insertHandwrittenMath"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 12))
+        if suggestion.label == "Review math" {
+            suggestion.tap()
+            let result = app.staticTexts["mathAnswer"]
+            XCTAssertTrue(result.waitForExistence(timeout: 5))
+            XCTAssertEqual(result.label, "= 14.7")
+            app.buttons["insertMathResult"].tap()
+        } else {
+            XCTAssertEqual(suggestion.label, "Insert result 14.7")
+            suggestion.tap()
+        }
+        XCTAssertTrue(waitForMath("Answer 14.7", on: paper))
+        capture("Handwritten decimal recognized", app: app)
     }
 
     func testWrittenEquationOffersPlotAndAddsItToPage() throws {
@@ -208,6 +237,43 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
         XCTAssertEqual(graph.label, "Graph of v = t²")
         capture("Handwritten quadratic in Swift Charts", app: app)
+    }
+
+    func testPlotsAnExponentFollowedByAnOperator() throws {
+        let (app, paper) = try notebook()
+        line(on: paper, 0.239, 0.315, 0.254, 0.347)
+        line(on: paper, 0.254, 0.347, 0.278, 0.314)
+        equals(on: paper, x: 0.299)
+        line(on: paper, 0.350, 0.312, 0.399, 0.310)
+        line(on: paper, 0.375, 0.312, 0.367, 0.349)
+        line(on: paper, 0.407, 0.285, 0.419, 0.279)
+        line(on: paper, 0.419, 0.279, 0.431, 0.286)
+        line(on: paper, 0.431, 0.286, 0.407, 0.303)
+        line(on: paper, 0.407, 0.303, 0.433, 0.302)
+
+        line(on: paper, 0.449, 0.331, 0.469, 0.332)
+        line(on: paper, 0.459, 0.322, 0.459, 0.341)
+        line(on: paper, 0.487, 0.312, 0.517, 0.312)
+        line(on: paper, 0.517, 0.312, 0.495, 0.351)
+
+        let choices = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["plotHandwrittenMath", "insertHandwrittenMath"]))
+        XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: 12))
+        let plot = app.buttons["plotHandwrittenMath"]
+        if plot.exists {
+            plot.tap()
+        } else {
+            app.buttons["insertHandwrittenMath"].tap()
+            let option = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "Use reading v *= *t\\^2 *\\+ *7")).firstMatch
+            if option.exists { option.tap() }
+            app.buttons["insertMathPlot"].tap()
+        }
+        let expression = try XCTUnwrap(paper.value as? String)
+        XCTAssertTrue(expression.replacingOccurrences(of: " ", with: "").contains("Graphv=t^2+7"), expression)
+        app.buttons["openPlotZoom"].tap()
+        let graph = app.descendants(matching: .any)["plotInspectorGraph"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(graph.label.replacingOccurrences(of: " ", with: ""), "Graphofv=t²+7")
+        capture("Handwritten power followed by addition", app: app)
     }
 
     private func notebook() throws -> (XCUIApplication, XCUIElement) {
