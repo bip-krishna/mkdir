@@ -89,6 +89,21 @@ struct MathNotesTests {
         #expect(symbol == "+")
     }
 
+    @Test func aSmallPlusKeepsAnEarlierExponentInTheEquation() throws {
+        let left = line([(146, 250), (155, 275), (170, 249)])
+        let top = line([(183, 259), (201, 259)])
+        let bottom = line([(184, 267), (201, 267)])
+        let cap = line([(214, 247), (244, 245)])
+        let stem = line([(230, 247), (224, 276)])
+        let raised = line([(249, 226), (256, 221), (264, 226), (249, 240), (265, 240)])
+        let bar = line([(275, 262), (287, 263)])
+        let vertical = line([(281, 255), (281, 270)])
+        let capOfSeven = line([(298, 247), (316, 247)])
+        let diagonal = line([(316, 247), (303, 278)])
+        let row = try #require(MathInkRow.recentEquation([left, top, bottom, cap, stem, raised, bar, vertical, capOfSeven, diagonal]))
+        #expect(row.rightSide.map(\.id).contains(raised.id))
+    }
+
     @Test func operatorEvidenceOutranksDroppedPunctuationButReviewsDisputedDigits() {
         let missingDecimal = MathReading(native: "2 + 15", optical: "2 + 15", guided: ["2 + 1.5"])
         #expect(missingDecimal.input == "2 + 1.5")

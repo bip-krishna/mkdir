@@ -11,8 +11,12 @@ enum MathInkOperators {
         guard marks.count >= 3 else { return nil }
         let strokes = marks.map { (mark: $0, box: MathInkRow.bounds(of: [$0])) }
         let span = MathInkRow.bounds(of: marks)
-        let height = min(56, span.height)
-        guard height >= 8 else { return nil }
+        guard span.height >= 8 else { return nil }
+        let heights = strokes.map { $0.box.height }.filter { $0 >= max(4, span.height * 0.15) }.sorted()
+        guard !heights.isEmpty else { return nil }
+        // The full bounds can be much taller than the writing itself when a
+        // power is raised. Size small operators against the typical glyph.
+        let height = min(56, max(8, heights[heights.count / 2]))
         let flats = strokes.filter { _, box in
             box.width >= max(4, height * 0.23) && box.height <= max(1.6, box.width * 0.23)
         }
@@ -51,22 +55,24 @@ enum MathInkOperators {
             let leeway = symbol == "." ? 0.5 : 1.6
             // Use the body of the adjacent glyph. A cap stroke or a raised
             // exponent can be closer to the operator than the base glyph.
-            let glyphs = others.filter { _, ink in
+            func isGlyph(_ ink: CGRect) -> Bool {
                 ink.height >= max(4, height * 0.22)
                     && (symbol == "." || abs(ink.midY - box.midY) <= max(5, ink.height * 0.58))
             }
-            let before = glyphs.filter { $0.box.maxX <= box.minX + leeway && $0.box.midX < box.midX }
-                .max { $0.box.maxX < $1.box.maxX }
-            let after = glyphs.filter { $0.box.minX >= box.maxX - leeway && $0.box.midX > box.midX }
-                .min { $0.box.minX < $1.box.minX }
+            let leftInk = others.filter { $0.box.maxX <= box.minX + leeway && $0.box.midX < box.midX }
+            let rightInk = others.filter { $0.box.minX >= box.maxX - leeway && $0.box.midX > box.midX }
+            let before = leftInk.filter { isGlyph($0.box) }.max { $0.box.maxX < $1.box.maxX }
+            let after = rightInk.filter { isGlyph($0.box) }.min { $0.box.minX < $1.box.minX }
             guard let before, let after, !others.contains(where: { mark, ink in
                 mark.id != before.mark.id && mark.id != after.mark.id
                     && ink.minX < box.maxX - leeway && ink.maxX > box.minX + leeway
             }) else { return false }
             let band = before.box.union(after.box)
             let reach = max(before.box.height, after.box.height, height)
+            let gapBefore = box.minX - (leftInk.map(\.box.maxX).max() ?? before.box.maxX)
+            let gapAfter = (rightInk.map(\.box.minX).min() ?? after.box.minX) - box.maxX
             guard min(before.box.height, after.box.height) >= max(4, reach * 0.33),
-                  max(box.minX - before.box.maxX, after.box.minX - box.maxX) <= reach * 1.45 else { return false }
+                  max(gapBefore, gapAfter) <= reach * 1.45 else { return false }
             if symbol == "." {
                 return box.midY >= band.minY + band.height * 0.64 && box.midY <= band.maxY + reach * 0.18
             }
