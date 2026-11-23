@@ -38,8 +38,10 @@ struct MathInkRow: Sendable {
             guard markIndex != index, markIndex != index + 1,
                   !mark.highlighted, mark.generatedMath != true else { return nil }
             let rect = bounds(of: mark)
+            let distance = rect.midY - equals.midY
+            // Superscripts sit above the line's normal glyph band.
             guard !rect.isNull, rect.height <= lineTolerance * 2,
-                  abs(rect.midY - equals.midY) <= lineTolerance else { return nil }
+                  distance <= lineTolerance, distance >= -1.75 * lineTolerance else { return nil }
             return (mark, rect)
         }
         let left = candidates.filter { $0.1.maxX <= equals.minX + 2 && $0.1.midX < equals.minX }
@@ -61,8 +63,20 @@ struct MathInkRow: Sendable {
             cursor = max(cursor, rect.maxX)
             rightIDs.insert(mark.id)
         }
-        let leftStrokes = marks.filter { leftIDs.contains($0.id) }
-        let rightStrokes = marks.filter { rightIDs.contains($0.id) }
+        func strokes(onSide ids: Set<UUID>) -> [Mark] {
+            let selected = marks.filter { ids.contains($0.id) }
+            let baseline = selected.filter { Self.bounds(of: $0).midY >= equals.midY - lineTolerance }
+            guard baseline.count != selected.count else { return selected }
+            let baselineIDs = Set(baseline.map(\.id))
+            if let raised = MathHandwriting.raisedExponent(in: selected),
+               raised.base.allSatisfy({ baselineIDs.contains($0.id) }) {
+                return selected
+            }
+            return baseline
+        }
+        let leftStrokes = strokes(onSide: leftIDs)
+        let rightStrokes = strokes(onSide: rightIDs)
+        guard !leftStrokes.isEmpty else { return nil }
         let source = leftStrokes + Array(marks[index...index + 1]) + rightStrokes
         let bounds = bounds(of: source)
         guard bounds.width <= 550 else { return nil }
@@ -143,6 +157,21 @@ enum MathHandwriting {
         if PageMath(split.input) != nil && !split.needsReview { return split }
         // A loosely written letter often reads better in the context of the full equation.
         let whole = await candidates(row.source)
+        // Restore a missing isolated letter from the whole line while keeping the
+        // separately recognized power. A flat OCR reading can lose that power.
+        let leftPower = lhs.first { $0.contains("^") }
+        let rightPower = rhs.first { $0.contains("^") }
+        if leftPower != nil || rightPower != nil {
+            let readings = whole.optical + [whole.native].compactMap { $0 }
+            let completed = readings.compactMap { reading -> String? in
+                let sides = reading.components(separatedBy: "=").map { $0.trimmingCharacters(in: .whitespaces) }
+                guard sides.count == 2 else { return nil }
+                return join(leftPower ?? lhs.first ?? sides[0], rightPower ?? rhs.first ?? sides[1])
+            }
+            if let power = completed.first(where: { PageMath($0)?.graph != nil }) {
+                return MathReading(native: power, optical: nil, alternatives: completed + alternatives)
+            }
+        }
         let context = MathReading(native: whole.native, optical: whole.optical.first,
                                   alternatives: whole.optical + alternatives)
         if PageMath(context.input)?.isEquation == true && !context.needsReview { return context }
@@ -198,7 +227,8 @@ enum MathHandwriting {
             guard a.height >= 12, b.height >= 4, b.height <= a.height * 0.76,
                   b.maxY <= a.midY, b.midY < a.midY - a.height * 0.35,
                   b.minX >= a.maxX - 2, b.minX - a.maxX <= a.height * 0.55 else { continue }
-            return (base, exponent)
+            let exponentIDs = Set(exponent.map(\.id))
+            return (marks.filter { !exponentIDs.contains($0.id) }, marks.filter { exponentIDs.contains($0.id) })
         }
         return nil
     }
@@ -206,7 +236,7 @@ enum MathHandwriting {
     private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: [String]) {
         guard !Task.isCancelled else { return (nil, []) }
         if let (base, exponent) = raisedExponent(in: marks) {
-            let digits = await recognize(exponent)
+            let digits = await recognize(exponent, tightCrop: true)
             let power = (digits.optical + [digits.native].compactMap { $0 }).first {
                 (1...2).contains($0.count) && $0.allSatisfy { $0.isASCII && $0.isNumber }
             }
@@ -237,7 +267,7 @@ enum MathHandwriting {
         return await recognize(marks)
     }
 
-    private static func recognize(_ marks: [Mark]) async -> (native: String?, optical: [String]) {
+    private static func recognize(_ marks: [Mark], tightCrop: Bool = false) async -> (native: String?, optical: [String]) {
         var native: String?
         if #available(iOS 27.0, macOS 27.0, *) {
             let glyphs = marks.flatMap { $0.pencilDrawing?.strokes ?? [] }
@@ -247,11 +277,17 @@ enum MathHandwriting {
                 native = await recognizer.recognizedText()
             }
         }
-        return (native, Task.isCancelled ? [] : readWithVision(marks))
+        guard !Task.isCancelled else { return (native, []) }
+        var optical = readWithVision(marks, padding: tightCrop ? 3 : 9)
+        // Single glyphs can fall below Vision's text detection threshold in a padded image.
+        if optical.isEmpty && marks.count <= 4 {
+            optical = readWithVision(marks, padding: tightCrop ? 9 : 3)
+        }
+        return (native, optical)
     }
 
-    private static func readWithVision(_ marks: [Mark]) -> [String] {
-        guard let image = handwritingImage(marks) else { return [] }
+    private static func readWithVision(_ marks: [Mark], padding: CGFloat) -> [String] {
+        guard let image = handwritingImage(marks, padding: padding) else { return [] }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -274,8 +310,8 @@ enum MathHandwriting {
         return readings.map(\.text)
     }
 
-    private static func handwritingImage(_ marks: [Mark]) -> CGImage? {
-        let bounds = MathInkRow.bounds(of: marks).insetBy(dx: -9, dy: -9).integral
+    private static func handwritingImage(_ marks: [Mark], padding: CGFloat) -> CGImage? {
+        let bounds = MathInkRow.bounds(of: marks).insetBy(dx: -padding, dy: -padding).integral
         guard !bounds.isNull, bounds.width > 0, bounds.height > 0,
               bounds.width <= 650, bounds.height <= 140 else { return nil }
         let scale = min(6, 1800 / bounds.width)

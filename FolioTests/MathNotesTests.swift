@@ -61,6 +61,17 @@ struct MathNotesTests {
         #expect(MathHandwriting.raisedExponent(in: [base, baselineDigit]) == nil)
     }
 
+    @Test func equationGroupingIncludesTheRaisedDigitAboveItsBaselineBand() throws {
+        let left = line([(150, 249), (160, 273), (174, 248)])
+        let topEquals = line([(183, 258), (200, 258)])
+        let bottomEquals = line([(183, 267), (200, 267)])
+        let topOfT = line([(214, 246), (242, 245)])
+        let stem = line([(229, 246), (224, 276)])
+        let raised = line([(248, 224), (254, 220), (263, 225), (249, 238), (265, 238)])
+        let row = try #require(MathInkRow.recentEquation([left, topEquals, bottomEquals, topOfT, stem, raised]))
+        #expect(row.rightSide.map(\.id) == [topOfT.id, stem.id, raised.id])
+    }
+
     @Test func answersAndGraphsArePlacedAsPersistedInk() throws {
         let marks = [line([(540, 100), (558, 120)]), line([(562, 100), (572, 120)])]
         let row = try #require(MathInkRow.selection(marks))

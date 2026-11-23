@@ -179,6 +179,37 @@ final class MathNotesFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Pen"].isSelected)
     }
 
+    func testWritesAndPlotsARaisedQuadraticExponent() throws {
+        let (app, paper) = try notebook()
+        line(on: paper, 0.239, 0.315, 0.254, 0.347)
+        line(on: paper, 0.254, 0.347, 0.278, 0.314)
+        equals(on: paper, x: 0.299)
+        line(on: paper, 0.350, 0.312, 0.399, 0.310)
+        line(on: paper, 0.375, 0.312, 0.367, 0.349)
+        line(on: paper, 0.407, 0.285, 0.419, 0.279)
+        line(on: paper, 0.419, 0.279, 0.431, 0.286)
+        line(on: paper, 0.431, 0.286, 0.407, 0.303)
+        line(on: paper, 0.407, 0.303, 0.433, 0.302)
+
+        let choices = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["plotHandwrittenMath", "insertHandwrittenMath"]))
+        XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: 12))
+        let plot = app.buttons["plotHandwrittenMath"]
+        if plot.exists {
+            plot.tap()
+        } else {
+            app.buttons["insertHandwrittenMath"].tap()
+            let option = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "Use reading v *= *t\\^2")).firstMatch
+            if option.exists { option.tap() }
+            app.buttons["insertMathPlot"].tap()
+        }
+        XCTAssertTrue(waitForMath("Graph v = t^2", on: paper))
+        app.buttons["openPlotZoom"].tap()
+        let graph = app.descendants(matching: .any)["plotInspectorGraph"].firstMatch
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(graph.label, "Graph of v = t²")
+        capture("Handwritten quadratic in Swift Charts", app: app)
+    }
+
     private func notebook() throws -> (XCUIApplication, XCUIElement) {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false

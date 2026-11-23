@@ -84,16 +84,22 @@ struct PlotPaper: View {
     @State private var pinchStart: Double?
     @State private var panStart: CGPoint?
 
+    private var drawsNativeCurve: Bool {
+        if #available(iOS 18.0, macOS 15.0, *) { return true }
+        return false
+    }
+
     var body: some View {
         let focus = center?.wrappedValue ?? .zero
         let plot = MathPlot(function: function, limit: limit, center: focus)
         let side: CGFloat = 240
-        let strokes = plot.strokes(side: side, dark: dark)
+        let strokes = plot.strokes(side: side, dark: dark, includeCurve: !drawsNativeCurve)
         let bounds = MathInkRow.bounds(of: strokes).insetBy(dx: -12, dy: -12)
         VStack(spacing: 12) {
             GeometryReader { area in
+                let scale = min(area.size.width / bounds.width, area.size.height / bounds.height)
+                let graphWidth = (side - 2 * MathPlot.paperInset) * scale
                 Canvas { context, size in
-                    let scale = min(size.width / bounds.width, size.height / bounds.height)
                     context.translateBy(x: (size.width - bounds.width * scale) / 2,
                                         y: (size.height - bounds.height * scale) / 2)
                     context.scaleBy(x: scale, y: scale)
@@ -102,12 +108,18 @@ struct PlotPaper: View {
                         for stroke in strokes { Paper.draw(stroke, in: cg, onDarkPaper: dark) }
                     }
                 }
+                .overlay {
+                    if #available(iOS 18.0, macOS 15.0, *), graphWidth > 0, !plot.segments.isEmpty {
+                        NativePlotCurve(plot: plot, dark: dark, scale: scale)
+                            .frame(width: graphWidth, height: graphWidth)
+                    }
+                }
                 .contentShape(Rectangle())
                 .gesture(DragGesture().onChanged { drag in
                     guard let center else { return }
                     let start = panStart ?? center.wrappedValue
                     panStart = start
-                    let pointsPerUnit = (side - 2 * MathPlot.paperInset) * min(area.size.width / bounds.width, area.size.height / bounds.height) / (2 * limit)
+                    let pointsPerUnit = graphWidth / (2 * limit)
                     guard pointsPerUnit > 0 else { return }
                     center.wrappedValue = CGPoint(x: min(100_000, max(-100_000, start.x - drag.translation.width / pointsPerUnit)),
                                                   y: min(100_000, max(-100_000, start.y + drag.translation.height / pointsPerUnit)))
