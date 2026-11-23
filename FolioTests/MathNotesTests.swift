@@ -51,6 +51,16 @@ struct MathNotesTests {
         #expect(MathInkRow.recentEquation(marks + [line([(75, 80), (88, 101)])]) == nil)
     }
 
+    @Test func raisedDigitsAreSeparatedFromBaselineWriting() throws {
+        let base = line([(30, 24), (43, 49), (50, 24)])
+        let raised = line([(54, 14), (60, 12), (63, 17), (54, 23), (64, 23)])
+        let result = try #require(MathHandwriting.raisedExponent(in: [base, raised]))
+        #expect(result.base.map(\.id) == [base.id])
+        #expect(result.exponent.map(\.id) == [raised.id])
+        let baselineDigit = raised.translated(by: CGSize(width: 0, height: 22))
+        #expect(MathHandwriting.raisedExponent(in: [base, baselineDigit]) == nil)
+    }
+
     @Test func answersAndGraphsArePlacedAsPersistedInk() throws {
         let marks = [line([(540, 100), (558, 120)]), line([(562, 100), (572, 120)])]
         let row = try #require(MathInkRow.selection(marks))

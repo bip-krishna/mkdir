@@ -40,7 +40,7 @@ struct MathReview: View {
 
     init(input: String, alternatives: [String] = [], updating: Bool = false, limit: Double = 10, insert: @escaping (MathInsertion) -> Bool) {
         _expression = State(initialValue: input)
-        _limit = State(initialValue: limit)
+        _limit = State(initialValue: updating ? limit : (PageMath(input)?.graph.map { MathPlot.fitting($0, preferred: limit).limit } ?? limit))
         self.alternatives = alternatives
         self.updating = updating
         self.insert = insert

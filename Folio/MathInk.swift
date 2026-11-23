@@ -187,8 +187,37 @@ enum MathHandwriting {
 
     private static func bounds(_ mark: Mark) -> CGRect { MathInkRow.bounds(of: [mark]) }
 
+    // Raised digits at the end of either side can be flattened into letters by OCR.
+    static func raisedExponent(in marks: [Mark]) -> (base: [Mark], exponent: [Mark])? {
+        guard marks.count > 1 else { return nil }
+        let byPosition = marks.sorted { bounds($0).midX < bounds($1).midX }
+        for count in 1...min(4, marks.count - 1) {
+            let base = Array(byPosition.dropLast(count))
+            let exponent = Array(byPosition.suffix(count))
+            let a = MathInkRow.bounds(of: base), b = MathInkRow.bounds(of: exponent)
+            guard a.height >= 12, b.height >= 4, b.height <= a.height * 0.76,
+                  b.maxY <= a.midY, b.midY < a.midY - a.height * 0.35,
+                  b.minX >= a.maxX - 2, b.minX - a.maxX <= a.height * 0.55 else { continue }
+            return (base, exponent)
+        }
+        return nil
+    }
+
     private static func candidates(_ marks: [Mark]) async -> (native: String?, optical: [String]) {
         guard !Task.isCancelled else { return (nil, []) }
+        if let (base, exponent) = raisedExponent(in: marks) {
+            let digits = await recognize(exponent)
+            let power = (digits.optical + [digits.native].compactMap { $0 }).first {
+                (1...2).contains($0.count) && $0.allSatisfy { $0.isASCII && $0.isNumber }
+            }
+            if let power {
+                let reading = await candidates(base)
+                let fallback = variableGlyph(base)
+                let native = (reading.native ?? fallback).map { $0 + "^" + power }
+                let optical = (reading.optical + [fallback].compactMap { $0 }).map { $0 + "^" + power }
+                if native != nil || !optical.isEmpty { return (native, optical) }
+            }
+        }
         // OCR can omit a minus added after the rest of an expression was written.
         // Read the magnitude separately when a distinct leading dash is centered beside it.
         if marks.count >= 2,
@@ -205,6 +234,10 @@ enum MathHandwriting {
                 return ((variable ?? read.native).map { "-" + $0 }, (variable.map { [$0] } ?? read.optical).map { "-" + $0 })
             }
         }
+        return await recognize(marks)
+    }
+
+    private static func recognize(_ marks: [Mark]) async -> (native: String?, optical: [String]) {
         var native: String?
         if #available(iOS 27.0, macOS 27.0, *) {
             let glyphs = marks.flatMap { $0.pencilDrawing?.strokes ?? [] }
