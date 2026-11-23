@@ -2,6 +2,21 @@ import XCTest
 @testable import Folio
 
 final class PaperTests: XCTestCase {
+    func testCanvasPreservesSparsePositionsAndOriginalNotebookOrder() throws {
+        let northwest = CanvasTile(column: -2, row: -3)
+        let pages = [Leaf(), Leaf(), Leaf(stock: .dots, canvasTile: northwest)]
+        let restored = try JSONDecoder().decode([Leaf].self, from: JSONEncoder().encode(pages))
+        XCTAssertEqual(CanvasTile.positions(for: restored), [.origin, CanvasTile(column: 0, row: 1), northwest])
+        let tile = CGSize(width: 612, height: 792)
+        let origin = northwest.offset(in: tile)
+        let viewport = CGRect(origin: CGPoint(x: origin.width, y: origin.height), size: tile)
+        let visible = CanvasWindow(viewport: viewport, tile: tile)
+        XCTAssertEqual(visible.focus, northwest)
+        XCTAssertEqual(visible.tiles.count, 9)
+        XCTAssertEqual(pageZoom(0.07), 0.4)
+        XCTAssertEqual(pageZoom(6), 4)
+    }
+
     func testEraserHitsMiddleOfLongStroke() {
         let mark = Mark(points: [.zero, CGPoint(x: 100, y: 100)], pigment: .ocean, width: 3, highlighted: false)
         XCTAssertTrue(mark.hits(CGPoint(x: 50, y: 49)))
