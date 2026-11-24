@@ -612,6 +612,19 @@ struct Editor: View {
                 .accessibilityHidden(true)
             }
             #endif
+            if tool == .erase {
+                InkInput(pencilOnly: pencilWriting, move: { samples in
+                    eraseOnFreeCanvas(samples, scale: scale, origin: bounds.origin)
+                }, finish: { accepted in
+                    let removed = erasures
+                    erasures = []
+                    guard accepted, !removed.isEmpty else { return }
+                    cancelMath()
+                    commitCanvas(canvasEdits(placing: [], replacing: removed))
+                })
+                .onDisappear { erasures = [] }
+                .accessibilityHidden(true)
+            }
         }
         .frame(width: bounds.width * scale, height: bounds.height * scale)
         .id(capture.id)
@@ -674,7 +687,7 @@ struct Editor: View {
                 InkLasso(marks: leaf.ink ?? [], pageSize: leaf.size, scale: scale, pencilOnly: pencilWriting,
                          freeCanvas: tile != nil, selected: selection(on: leaf), move: moveSelection)
                     .id(leaf.id)
-            } else if tool == .erase {
+            } else if tool == .erase && tile == nil {
                 pointInput(on: leaf, index: index, scale: scale)
             }
             #if os(macOS)
@@ -916,6 +929,21 @@ struct Editor: View {
         #endif
         commitCanvas(edits)
         if let (_, leaf) = edits.first, edits.count == 1 { considerMath(on: leaf) } else { cancelMath() }
+    }
+
+    private func eraseOnFreeCanvas(_ samples: [InkSample], scale: CGFloat, origin: CGPoint) {
+        let points = samples.map {
+            CGPoint(x: $0.location.x / scale + origin.x, y: $0.location.y / scale + origin.y)
+        }
+        let indices = canvasIndices
+        for (tile, hits) in Dictionary(grouping: points, by: CanvasTile.containingPaperPoint) {
+            guard let index = indices[tile], index < book.pages.count else { continue }
+            let corner = tile.paperOrigin
+            let local = hits.map { CGPoint(x: $0.x - corner.x, y: $0.y - corner.y) }
+            for mark in book.pages[index].ink ?? [] where mark.hits(any: local) {
+                erasures.insert(mark.id)
+            }
+        }
     }
 
     private func canvasEdits(placing parts: [(CanvasTile, Mark)], replacing ids: Set<UUID> = []) -> [(Leaf, Leaf)] {
