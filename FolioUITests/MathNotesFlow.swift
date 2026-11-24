@@ -186,7 +186,7 @@ final class MathNotesFlow: XCTestCase {
         let afterPinch = try limit()
         XCTAssertLessThan(afterPinch, beforePinch * 0.95)
         XCTAssertFalse([0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].contains(afterPinch))
-        viewport.pinch(withScale: 0.84, velocity: -1)
+        viewport.pinch(withScale: 0.66, velocity: -1.4)
         XCTAssertGreaterThan(try limit(), afterPinch)
         let panned = try XCTUnwrap(viewport.value as? String)
         app.buttons["Zoom out"].tap()

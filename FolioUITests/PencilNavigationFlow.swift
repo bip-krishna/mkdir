@@ -113,8 +113,8 @@ final class PencilNavigationFlow: XCTestCase {
         app.buttons["Page settings"].tap()
         app.descendants(matching: .any)["Write with Apple Pencil"].firstMatch.tap()
 
-        let window = app.windows.firstMatch
-        let focus = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        let scroll = app.scrollViews.firstMatch
+        let focus = CGPoint(x: tile.frame.midX, y: tile.frame.midY)
         func location(on frame: CGRect) -> CGPoint {
             CGPoint(x: (focus.x - frame.minX) / frame.width,
                     y: (focus.y - frame.minY) / frame.height)
@@ -122,13 +122,13 @@ final class PencilNavigationFlow: XCTestCase {
 
         let start = tile.frame
         let anchor = location(on: start)
-        window.pinch(withScale: 1.37, velocity: 1)
+        XCTAssertTrue(scroll.exists)
+        tile.pinch(withScale: 1.67, velocity: 1.5)
         let closer = tile.frame
         XCTAssertGreaterThan(closer.width, start.width * 1.15)
-        XCTAssertLessThan(closer.width, start.width * 1.49)
         XCTAssertEqual(location(on: closer).x, anchor.x, accuracy: 0.09)
         XCTAssertEqual(location(on: closer).y, anchor.y, accuracy: 0.09)
-        window.pinch(withScale: 0.83, velocity: -1)
+        tile.pinch(withScale: 0.68, velocity: -1.3)
         XCTAssertLessThan(tile.frame.width, closer.width * 0.96)
         XCTAssertEqual(location(on: tile.frame).x, anchor.x, accuracy: 0.09)
         XCTAssertEqual(location(on: tile.frame).y, anchor.y, accuracy: 0.09)

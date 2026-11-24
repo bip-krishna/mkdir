@@ -1,6 +1,8 @@
 #if os(iOS)
+import PencilKit
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The outer scroll view owns finger navigation. PencilKit owns writing.
 struct FingerScroll: UIViewRepresentable {
@@ -24,7 +26,7 @@ struct FingerScroll: UIViewRepresentable {
     }
     static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
 
-    final class Observer: UIView {
+    final class Observer: UIView, UIGestureRecognizerDelegate {
         var zoom: Binding<CGFloat>?
         var preview: PageZoomPreview?
         var symmetric = false
@@ -43,6 +45,7 @@ struct FingerScroll: UIViewRepresentable {
             let gesture = NotebookPagePinch(target: self, action: #selector(magnify))
             gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             gesture.cancelsTouchesInView = false
+            gesture.delegate = self
             return gesture
         }()
         private var session: PagePinch?
@@ -91,6 +94,13 @@ struct FingerScroll: UIViewRepresentable {
             pan.allowedTouchTypes = fingersOnly ? types.filter { $0 != pencil } : originalTypes
             pan.cancelsTouchesInView = fingersOnly ? false : originalCancelsTouches
             pan.maximumNumberOfTouches = canPinch ? 1 : originalTouchLimit
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            if otherGestureRecognizer === scroll?.panGestureRecognizer { return true }
+            guard let canvas = otherGestureRecognizer.view as? PKCanvasView else { return false }
+            return canvas.drawingPolicy == .pencilOnly && otherGestureRecognizer === canvas.drawingGestureRecognizer
         }
 
         @objc private func magnify() {
@@ -183,5 +193,59 @@ struct FingerScroll: UIViewRepresentable {
     }
 }
 
-final class NotebookPagePinch: UIPinchGestureRecognizer {}
+/// Starts zoom from two finger touches without waiting for an ink gesture.
+final class NotebookPagePinch: UIGestureRecognizer {
+    private var fingers: [UITouch] = []
+    private var initialSpan: CGFloat = 0
+    private var center = CGPoint.zero
+    private(set) var scale: CGFloat = 1
+
+    override func location(in view: UIView?) -> CGPoint {
+        guard let source = self.view else { return .zero }
+        return source.convert(center, to: view ?? source.window)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            if fingers.count == 2 { ignore(touch, for: event) } else { fingers.append(touch) }
+        }
+        guard fingers.count == 2, initialSpan == 0 else { return }
+        initialSpan = max(1, measureSpan())
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard fingers.count == 2 else { return }
+        let span = measureSpan()
+        scale = span / initialSpan
+        if state == .possible {
+            if abs(span - initialSpan) >= 4 { state = .began }
+        } else if state == .began || state == .changed {
+            state = .changed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard fingers.contains(where: touches.contains) else { return }
+        state = state == .possible ? .failed : .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = state == .possible ? .failed : .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        fingers.removeAll()
+        initialSpan = 0
+        center = .zero
+        scale = 1
+    }
+
+    private func measureSpan() -> CGFloat {
+        let first = fingers[0].location(in: view)
+        let second = fingers[1].location(in: view)
+        center = CGPoint(x: (first.x + second.x) / 2, y: (first.y + second.y) / 2)
+        return hypot(second.x - first.x, second.y - first.y)
+    }
+}
 #endif

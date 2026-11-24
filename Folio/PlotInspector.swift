@@ -111,13 +111,13 @@ struct PlotPaper: View {
         let centerLabel = "Center " + MathCalculation.format(focus.x) + ", " + MathCalculation.format(focus.y)
         return PlotViewportSurface(function: function, dark: dark, limit: $limit, center: center)
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: .infinity)
             .background(dark ? FolioStyle.ink : FolioStyle.sheet, in: RoundedRectangle(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FolioStyle.line).allowsHitTesting(false) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Graph of " + function.displayTitle)
             .accessibilityIdentifier("plotInspectorGraph")
             .accessibilityValue(centerLabel)
+            .frame(maxWidth: .infinity)
     }
 
     private var controls: some View {
@@ -154,8 +154,12 @@ private struct PlotViewportSurface: View {
     let dark: Bool
     @Binding var limit: Double
     let center: Binding<CGPoint>?
+    #if os(iOS)
+    @State private var touchedViewport: PlotViewport?
+    #else
     @GestureState private var magnification: MagnifyGesture.Value?
     @GestureState private var pan: CGSize?
+    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -163,23 +167,44 @@ private struct PlotViewportSurface: View {
         }
     }
 
-    private func surface(in size: CGSize) -> some View {
+    @ViewBuilder private func surface(in size: CGSize) -> some View {
         let scale = min(size.width, size.height) / 264
         let graphWidth = (240 - 2 * MathPlot.paperInset) * scale
         let saved = PlotViewport(limit: limit, center: center?.wrappedValue ?? .zero)
+        #if os(iOS)
+        plotInk(touchedViewport ?? saved, scale: scale, graphWidth: graphWidth, moving: touchedViewport != nil)
+            .overlay {
+                PlotTouchSurface(canPan: center != nil) { motion, finished in
+                    let next: PlotViewport?
+                    switch motion {
+                    case .pinch(let factor, let location):
+                        let unit = UnitPoint(x: location.x / max(1, size.width), y: location.y / max(1, size.height))
+                        let anchor = center == nil ? .zero : plotAnchor(unit, in: size, graphWidth: graphWidth)
+                        next = saved.magnified(by: factor, at: anchor)
+                    case .pan(let distance):
+                        next = panned(saved, by: distance, graphWidth: graphWidth)
+                    case nil: next = nil
+                    }
+                    if let next, finished { save(next) }
+                    touchedViewport = finished ? nil : next
+                }
+                .accessibilityHidden(true)
+            }
+        #else
         let view = viewport(saved, size: size, graphWidth: graphWidth)
         let pinch = pinchGesture(saved, size: size, graphWidth: graphWidth)
         let drag = panGesture(saved, graphWidth: graphWidth)
         let mode: GestureMask = center == nil ? .none : .gesture
-        return plotInk(view, scale: scale, graphWidth: graphWidth)
+        plotInk(view, scale: scale, graphWidth: graphWidth, moving: magnification != nil || pan != nil)
             .contentShape(Rectangle())
             .gesture(pinch)
             .simultaneousGesture(drag, including: mode)
+        #endif
     }
 
-    private func plotInk(_ view: PlotViewport, scale: CGFloat, graphWidth: CGFloat) -> some View {
+    private func plotInk(_ view: PlotViewport, scale: CGFloat, graphWidth: CGFloat, moving: Bool) -> some View {
         let plot = MathPlot(function: function, limit: view.limit, center: view.center)
-        let native = drawsNativeCurve && magnification == nil && pan == nil
+        let native = drawsNativeCurve && !moving
         let strokes = plot.strokes(side: 240, dark: dark, includeCurve: !native)
         return Canvas { context, size in
             context.translateBy(x: (size.width - 240 * scale) / 2, y: (size.height - 240 * scale) / 2)
@@ -211,6 +236,7 @@ private struct PlotViewportSurface: View {
         return false
     }
 
+    #if os(macOS)
     private func pinchGesture(_ saved: PlotViewport, size: CGSize, graphWidth: CGFloat) -> some Gesture {
         MagnifyGesture()
             .updating($magnification) { value, state, transaction in
@@ -242,6 +268,8 @@ private struct PlotViewportSurface: View {
         }
         return pan.map { panned(saved, by: $0, graphWidth: graphWidth) } ?? saved
     }
+
+    #endif
 
     private func plotAnchor(_ point: UnitPoint, in size: CGSize, graphWidth: CGFloat) -> CGPoint {
         guard graphWidth > 0 else { return .zero }

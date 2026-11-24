@@ -32,6 +32,8 @@ struct NativeInkCanvas: UIViewRepresentable {
         canvas.bounces = false
         canvas.minimumZoomScale = 0.01
         canvas.maximumZoomScale = 100
+        // The notebook owns the page pinch. This canvas is scaled programmatically.
+        canvas.pinchGestureRecognizer?.isEnabled = false
         canvas.maximumSupportedContentVersion = .version2
         canvas.showsHorizontalScrollIndicator = false
         canvas.showsVerticalScrollIndicator = false
