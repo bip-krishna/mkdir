@@ -51,6 +51,7 @@ struct FingerScroll: UIViewRepresentable {
         private var session: PagePinch?
         private var lastScreenPoint = CGPoint.zero
         private var pending: (PagePinch, CGPoint, CGFloat)?
+        private var pinchFrame: UIView?
         private var sizeObservation: NSKeyValueObservation?
         private var finishScheduled = false
         private var originalTypes: [NSNumber] = []
@@ -108,6 +109,7 @@ struct FingerScroll: UIViewRepresentable {
             let contentPoint = pinch.location(in: scroll)
             let screenPoint = CGPoint(x: contentPoint.x - scroll.contentOffset.x, y: contentPoint.y - scroll.contentOffset.y)
             if pinch.state == .began {
+                removePinchFrame()
                 scroll.setContentOffset(scroll.contentOffset, animated: false)
                 session = PagePinch(zoom: zoom.wrappedValue, anchor: pinch.location(in: self),
                                     contentSize: scroll.contentSize, symmetric: symmetric)
@@ -122,6 +124,7 @@ struct FingerScroll: UIViewRepresentable {
                 let target = pageZoom(session.zoom * pinch.scale)
                 self.session = nil
                 guard target != session.zoom else { preview.transform = .identity; return }
+                holdPinchFrame(in: scroll)
                 pending = (session, lastScreenPoint, target)
                 zoom.wrappedValue = target
                 scheduleFinish()
@@ -159,6 +162,28 @@ struct FingerScroll: UIViewRepresentable {
             pending = nil
             move(scroll, to: point)
             preview?.transform = .identity
+            if let frame = pinchFrame {
+                // Let SwiftUI present the resized page and the corrected offset together.
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(34)) { [weak self, weak frame] in
+                    guard let self, let frame, self.pinchFrame === frame else { return }
+                    self.removePinchFrame()
+                }
+            }
+        }
+
+        private func holdPinchFrame(in scroll: UIScrollView) {
+            guard let host = scroll.superview,
+                  let frame = scroll.snapshotView(afterScreenUpdates: false) else { return }
+            frame.frame = scroll.convert(scroll.bounds, to: host)
+            frame.isUserInteractionEnabled = false
+            frame.accessibilityElementsHidden = true
+            host.insertSubview(frame, aboveSubview: scroll)
+            pinchFrame = frame
+        }
+
+        private func removePinchFrame() {
+            pinchFrame?.removeFromSuperview()
+            pinchFrame = nil
         }
 
         private func finishJump() {
@@ -179,6 +204,7 @@ struct FingerScroll: UIViewRepresentable {
 
         func detach() {
             guard let scroll else { return }
+            removePinchFrame()
             scroll.removeGestureRecognizer(pinch)
             sizeObservation = nil
             session = nil
