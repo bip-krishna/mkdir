@@ -20,6 +20,7 @@ struct Editor: View {
     @State private var unfilledPaper: [Leaf] = []
     @State private var canvasDrafts: [Leaf] = []
     @State private var canvasWindow = CanvasWindow()
+    @State private var canvasCapture: CanvasCapture?
     @State private var canvasJump: CanvasJump?
     @Namespace private var paperViewport
     @State private var tool = Tool.pen
@@ -51,12 +52,15 @@ struct Editor: View {
     @State private var zoom: CGFloat = 1
     @State private var pageZoomPreview = PageZoomPreview()
     @State private var draft: Mark?
+    #if os(macOS)
+    @State private var canvasDraftInk: Mark?
+    #endif
     @State private var selectedInk: Set<UUID> = []
     @State private var erasures: Set<UUID> = []
     @State private var gesturePage: UUID?
     @State private var selectionPage: UUID?
-    @State private var undoStack: [Leaf] = []
-    @State private var redoStack: [Leaf] = []
+    @State private var undoStack: [[Leaf]] = []
+    @State private var redoStack: [[Leaf]] = []
     @State private var activeText: PageText?
     @State private var textPage: UUID?
     @State private var typedInSession = false
@@ -463,7 +467,7 @@ struct Editor: View {
                     guard let target = pageJump else { return }
                     if scrollMode == .canvas, let index = book.pages.firstIndex(where: { $0.id == target }) {
                         let tile = CanvasTile.positions(for: book.pages)[index]
-                        let size = CGSize(width: width, height: width * 792 / 612)
+                        let size = CGSize(width: width, height: width * CanvasTile.paperSize.height / CanvasTile.paperSize.width)
                         let offset = tile.offset(in: size)
                         canvasJump = CanvasJump(point: CGPoint(x: offset.width + size.width / 2,
                                                                y: offset.height + size.height / 2))
@@ -496,16 +500,12 @@ struct Editor: View {
 
     private func freeCanvas(width: CGFloat, viewport: CGSize) -> some View {
         let viewportSpace = paperViewport
-        let size = CGSize(width: width, height: width * 792 / 612)
-        let positions = CanvasTile.positions(for: book.pages)
-        let saved = Dictionary(uniqueKeysWithValues: positions.enumerated().map { ($1, $0) })
-        let drafts = Dictionary(uniqueKeysWithValues: canvasDrafts.enumerated().compactMap { entry in
-            entry.element.canvasTile.map { ($0, book.pages.count + entry.offset) }
-        })
+        let size = CGSize(width: width, height: width * CanvasTile.paperSize.height / CanvasTile.paperSize.width)
+        let indices = canvasIndices
         let side = CGFloat(2 * CanvasTile.radius + 1)
         return ZStack(alignment: .topLeading) {
             ForEach(canvasWindow.tiles, id: \.self) { cell in
-                if let index = saved[cell] ?? drafts[cell] {
+                if let index = indices[cell] {
                     let leaf = sheet(at: index)
                     let offset = cell.offset(in: size)
                     sheet(leaf, index: index, width: width, tile: cell)
@@ -513,26 +513,113 @@ struct Editor: View {
                         .id(leaf.id)
                 }
             }
+            if let canvasCapture {
+                freeCanvasInput(canvasCapture, scale: width / CanvasTile.paperSize.width, tileSize: size, indices: indices)
+            }
+            ForEach(canvasWindow.tiles, id: \.self) { cell in
+                if let index = indices[cell] {
+                    let leaf = sheet(at: index)
+                    let offset = cell.offset(in: size)
+                    pageControls(on: leaf, width: width, scale: width / leaf.size.width, graphs: graphLinks(on: leaf))
+                        .frame(width: size.width, height: size.height, alignment: .topLeading)
+                        .offset(x: offset.width, y: offset.height)
+                }
+            }
         }
         .frame(width: size.width * side, height: size.height * side, alignment: .topLeading)
         .background(FolioStyle.sheet)
-        .onGeometryChange(for: CanvasWindow.self) { geometry in
+        .onGeometryChange(for: CanvasViewport.self) { geometry in
             let frame = geometry.frame(in: .named(viewportSpace))
             let scale = max(0.01, frame.width / (size.width * side))
-            return CanvasWindow(viewport: CGRect(x: -frame.minX / scale, y: -frame.minY / scale,
-                                                width: viewport.width / scale, height: viewport.height / scale), tile: size)
-        } action: { window in
+            return CanvasViewport(visible: CGRect(x: -frame.minX / scale, y: -frame.minY / scale,
+                                                  width: viewport.width / scale, height: viewport.height / scale), tileSize: size)
+        } action: { geometry in
+            let window = geometry.window
+            let indices = canvasIndices
             canvasWindow = window
-            let known = Set(positions).union(drafts.keys)
-            canvasDrafts.append(contentsOf: window.tiles.filter { !known.contains($0) }.map { Leaf(stock: .dots, canvasTile: $0) })
+            if pageZoomPreview.transform.isIdentity, canvasCapture?.bounds != geometry.captureBounds {
+                canvasCapture = CanvasCapture(bounds: geometry.captureBounds)
+            }
+            canvasDrafts.append(contentsOf: window.tiles.filter { indices[$0] == nil }.map { Leaf(stock: .dots, canvasTile: $0) })
             if let id = pageJump, let index = sheetIndex(id: id) {
                 pageIndex = index
-            } else if let index = saved[window.focus] {
+            } else if let index = indices[window.focus] {
                 pageIndex = index
             } else if let offset = canvasDrafts.firstIndex(where: { $0.canvasTile == window.focus }) {
                 pageIndex = book.pages.count + offset
             }
         }
+    }
+
+    private var canvasIndices: [CanvasTile: Int] {
+        var indices = Dictionary(uniqueKeysWithValues: CanvasTile.positions(for: book.pages).enumerated().map { ($1, $0) })
+        for (offset, leaf) in canvasDrafts.enumerated() {
+            if let tile = leaf.canvasTile, indices[tile] == nil { indices[tile] = book.pages.count + offset }
+        }
+        return indices
+    }
+
+    private func freeCanvasInput(_ capture: CanvasCapture, scale: CGFloat, tileSize: CGSize, indices: [CanvasTile: Int]) -> some View {
+        let bounds = capture.bounds
+        let origin = CanvasTile.origin.offset(in: tileSize)
+        let offset = CGSize(width: origin.width + bounds.minX * scale, height: origin.height + bounds.minY * scale)
+        let translation = CGSize(width: bounds.minX, height: bounds.minY)
+        return Group {
+            #if os(iOS)
+            let hasGraphs = canvasWindow.tiles.contains { tile in
+                guard let index = indices[tile] else { return false }
+                return !graphLinks(on: sheet(at: index)).isEmpty
+            }
+            NativeInkCanvas(pageID: book.id, pageSize: bounds.size, scale: scale, pencilOnly: pencilWriting,
+                            tool: tool, pigment: pigment.wrappedValue, nib: nib.wrappedValue,
+                            penTip: inkPreferences.penTip.wrappedValue,
+                            onCommit: { _, mark in addCanvasMark(mark.translated(by: translation)) },
+                            hasGraphs: hasGraphs, plotAtPoint: { point in
+                                let world = CGPoint(x: point.x + bounds.minX, y: point.y + bounds.minY)
+                                let tile = CanvasTile.containingPaperPoint(world)
+                                guard let index = indices[tile] else { return nil }
+                                let corner = tile.paperOrigin
+                                let local = CGPoint(x: world.x - corner.x, y: world.y - corner.y)
+                                let leaf = sheet(at: index)
+                                return graphLinks(on: leaf).last(where: { $0.graph?.bounds.contains(local) == true })
+                                    .flatMap { NotebookPlot($0, on: leaf) }
+                            }, onPlotTouch: handlePlotTouch)
+                .allowsHitTesting(tool.isInkTool || (tool == .hand && hasGraphs))
+                .accessibilityHidden(true)
+            #else
+            if tool.isInkTool {
+                InkInput(pencilOnly: false, move: { samples in
+                    if canvasDraftInk == nil {
+                        canvasDraftInk = Mark(points: [], pigment: pigment.wrappedValue,
+                                              width: nib.wrappedValue, highlighted: tool == .highlight)
+                    }
+                    canvasDraftInk?.append(samples, scale: 1 / scale)
+                }, finish: { accepted in
+                    if accepted, let mark = canvasDraftInk { addCanvasMark(mark.translated(by: translation)) }
+                    canvasDraftInk = nil
+                })
+                .overlay {
+                    if let mark = canvasDraftInk {
+                        Canvas { context, _ in
+                            context.withCGContext { cg in
+                                cg.scaleBy(x: scale, y: scale)
+                                Paper.draw(mark, in: cg, onDarkPaper: page.stock == .midnight)
+                            }
+                        }.allowsHitTesting(false)
+                    }
+                }
+                .onDisappear { canvasDraftInk = nil }
+                .accessibilityHidden(true)
+            }
+            #endif
+        }
+        .frame(width: bounds.width * scale, height: bounds.height * scale)
+        .id(capture.id)
+        .offset(x: offset.width, y: offset.height)
+    }
+
+    private func graphLinks(on leaf: Leaf) -> [LiveMathLink] {
+        (leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }
     }
 
     private func sheet(_ leaf: Leaf, index: Int, width: CGFloat, tile: CanvasTile? = nil) -> some View {
@@ -541,7 +628,7 @@ struct Editor: View {
         let precedingPaperHeight = tile.map { CGFloat($0.row) * leaf.size.height }
             ?? (endless && index > 0 ? CGFloat(index) * leaf.size.height : nil)
         let precedingPaperWidth = tile.map { CGFloat($0.column) * leaf.size.width }
-        let graphs = (leaf.mathLinks ?? []).filter { $0.state == .current && $0.graph?.ids.isEmpty == false }
+        let graphs = graphLinks(on: leaf)
         return ZStack {
             let visible = visiblePage(leaf, dots: tile != nil)
             let background = leaf.pdfPage.flatMap { source?.page(at: $0) }
@@ -552,16 +639,18 @@ struct Editor: View {
                 MovingGraphInk(preview: plotPreview, scale: scale, dark: leaf.stock == .midnight && leaf.pdfPage == nil)
                     .allowsHitTesting(false)
             }
-            NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
-                            pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
-                            nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
-                            onCommit: addNativeMark, hasGraphs: !graphs.isEmpty, plotAtPoint: { point in
-                                graphs.last(where: { $0.graph?.bounds.contains(point) == true }).flatMap { NotebookPlot($0, on: leaf) }
-                            }, onPlotTouch: handlePlotTouch)
-                .id(leaf.id)
-                .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
-                .allowsHitTesting(tool.isInkTool || (tool == .hand && !graphs.isEmpty))
-                .accessibilityHidden(!tool.isInkTool)
+            if tile == nil {
+                NativeInkCanvas(pageID: leaf.id, pageSize: leaf.size, scale: scale,
+                                pencilOnly: pencilWriting, tool: tool, pigment: pigment(on: leaf).wrappedValue,
+                                nib: nib.wrappedValue, penTip: inkPreferences.penTip.wrappedValue,
+                                onCommit: addNativeMark, hasGraphs: !graphs.isEmpty, plotAtPoint: { point in
+                                    graphs.last(where: { $0.graph?.bounds.contains(point) == true }).flatMap { NotebookPlot($0, on: leaf) }
+                                }, onPlotTouch: handlePlotTouch)
+                    .id(leaf.id)
+                    .modifier(DrawingSurface(page: leaf, number: scrollMode == .paged ? nil : index + 1))
+                    .allowsHitTesting(tool.isInkTool || (tool == .hand && !graphs.isEmpty))
+                    .accessibilityHidden(!tool.isInkTool)
+            }
             #else
             PagePreview(page: visible, draft: gesturePage == leaf.id ? draft : nil, source: background, precedingPaperHeight: precedingPaperHeight, precedingPaperWidth: precedingPaperWidth)
             #endif
@@ -583,79 +672,25 @@ struct Editor: View {
                 }
             } else if tool == .lasso {
                 InkLasso(marks: leaf.ink ?? [], pageSize: leaf.size, scale: scale, pencilOnly: pencilWriting,
-                         selected: selection(on: leaf), move: moveSelection)
+                         freeCanvas: tile != nil, selected: selection(on: leaf), move: moveSelection)
                     .id(leaf.id)
             } else if tool == .erase {
                 pointInput(on: leaf, index: index, scale: scale)
             }
             #if os(macOS)
-            if tool.isInkTool { pointInput(on: leaf, index: index, scale: scale) }
+            if tile == nil && tool.isInkTool { pointInput(on: leaf, index: index, scale: scale) }
             #endif
+            if tile != nil {
+                Color.clear
+                    .modifier(DrawingSurface(page: leaf, number: index + 1))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!tool.isInkTool)
+            }
         }
         .frame(width: width, height: leaf.size.height * scale)
         .clipped()
         .overlay(alignment: .topLeading) {
-            if tool == .hand || tool.isInkTool {
-                ForEach(graphs) { link in
-                    if let bounds = link.graph?.bounds {
-                        #if os(iOS)
-                        Color.clear
-                            .frame(width: bounds.width * scale, height: bounds.height * scale)
-                            .allowsHitTesting(false)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Graph of " + link.expression)
-                            .accessibilityIdentifier("inlinePlot")
-                            .accessibilityValue("Axis range ±" + MathCalculation.format(link.plotLimit))
-                            .accessibilityHint("Drag to move. Pinch to zoom.")
-                            .accessibilityAdjustableAction { direction in
-                                let limit = PlotScale.step(from: link.plotLimit, closer: direction == .increment)
-                                if let limit, let plot = NotebookPlot(link, on: leaf) {
-                                    handlePlotTouch(.commit(plot.transform(translation: .zero, magnification: link.plotLimit / limit)))
-                                }
-                            }
-                            .offset(x: bounds.minX * scale, y: bounds.minY * scale)
-                        #else
-                        if tool == .hand {
-                            Button { inspect(link, on: leaf) } label: { Color.clear.contentShape(Rectangle()) }
-                                .buttonStyle(.plain)
-                                .frame(width: bounds.width * scale, height: bounds.height * scale)
-                                .offset(x: bounds.minX * scale, y: bounds.minY * scale)
-                                .accessibilityLabel("Explore graph of " + link.expression)
-                        }
-                        #endif
-                        Button { inspect(link, on: leaf) } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(FolioStyle.ink)
-                                .padding(6).background(FolioStyle.mint, in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open full graph of " + link.expression)
-                        .accessibilityIdentifier("openPlotZoom")
-                        .offset(x: max(0, min(width - 44, bounds.maxX * scale - 44)),
-                                y: max(0, bounds.minY * scale))
-                    }
-                }
-            }
-            ForEach((leaf.mathLinks ?? []).filter { $0.state == .review && !$0.source.isEmpty }) { link in
-                Button {
-                    if let row = link.row(in: leaf) {
-                        mathReview = MathPrompt(pageID: leaf.id, row: row, input: link.expression, needsReview: true, linkedRevision: link.revision, alternatives: link.recognitionAlternatives ?? [])
-                    }
-                } label: {
-                    Label("Review math", systemImage: "pencil")
-                        .font(.caption).padding(8).background(FolioStyle.mint, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Review edited equation")
-                .offset(x: max(0, min(width - 105, link.bounds.minX * scale)),
-                        y: max(0, min(leaf.size.height * scale - 34, link.bounds.maxY * scale + 5)))
-            }
-            if let prompt = mathSuggestion, prompt.pageID == leaf.id {
-                mathChip(prompt, math: PageMath(prompt.input), size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
-            }
+            if tile == nil { pageControls(on: leaf, width: width, scale: scale, graphs: graphs) }
         }
         .background {
             if !endless {
@@ -669,6 +704,71 @@ struct Editor: View {
         }
     }
 
+    @ViewBuilder
+    private func pageControls(on leaf: Leaf, width: CGFloat, scale: CGFloat, graphs: [LiveMathLink]) -> some View {
+        if tool == .hand || tool.isInkTool {
+            ForEach(graphs) { link in
+                if let bounds = link.graph?.bounds {
+                    #if os(iOS)
+                    Color.clear
+                        .frame(width: bounds.width * scale, height: bounds.height * scale)
+                        .allowsHitTesting(false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Graph of " + link.expression)
+                        .accessibilityIdentifier("inlinePlot")
+                        .accessibilityValue("Axis range ±" + MathCalculation.format(link.plotLimit))
+                        .accessibilityHint("Drag to move. Pinch to zoom.")
+                        .accessibilityAdjustableAction { direction in
+                            let limit = PlotScale.step(from: link.plotLimit, closer: direction == .increment)
+                            if let limit, let plot = NotebookPlot(link, on: leaf) {
+                                handlePlotTouch(.commit(plot.transform(translation: .zero, magnification: link.plotLimit / limit)))
+                            }
+                        }
+                        .offset(x: bounds.minX * scale, y: bounds.minY * scale)
+                    #else
+                    if tool == .hand {
+                        Button { inspect(link, on: leaf) } label: { Color.clear.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .frame(width: bounds.width * scale, height: bounds.height * scale)
+                            .offset(x: bounds.minX * scale, y: bounds.minY * scale)
+                            .accessibilityLabel("Explore graph of " + link.expression)
+                    }
+                    #endif
+                    Button { inspect(link, on: leaf) } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(FolioStyle.ink)
+                            .padding(6).background(FolioStyle.mint, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open full graph of " + link.expression)
+                    .accessibilityIdentifier("openPlotZoom")
+                    .offset(x: max(0, min(width - 44, bounds.maxX * scale - 44)),
+                            y: max(0, bounds.minY * scale))
+                }
+            }
+        }
+        ForEach((leaf.mathLinks ?? []).filter { $0.state == .review && !$0.source.isEmpty }) { link in
+            Button {
+                if let row = link.row(in: leaf) {
+                    mathReview = MathPrompt(pageID: leaf.id, row: row, input: link.expression, needsReview: true, linkedRevision: link.revision, alternatives: link.recognitionAlternatives ?? [])
+                }
+            } label: {
+                Label("Review math", systemImage: "pencil")
+                    .font(.caption).padding(8).background(FolioStyle.mint, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Review edited equation")
+            .offset(x: max(0, min(width - 105, link.bounds.minX * scale)),
+                    y: max(0, min(leaf.size.height * scale - 34, link.bounds.maxY * scale + 5)))
+        }
+        if let prompt = mathSuggestion, prompt.pageID == leaf.id {
+            mathChip(prompt, math: PageMath(prompt.input), size: CGSize(width: width, height: leaf.size.height * scale), scale: scale)
+        }
+    }
+
     private func visiblePage(_ leaf: Leaf, dots: Bool) -> Leaf {
         var visible = leaf
         if dots, leaf.stock != .midnight { visible.stock = .dots }
@@ -678,7 +778,7 @@ struct Editor: View {
             visible.ink?.removeAll { ids.contains($0.id) }
         }
         #endif
-        if gesturePage == leaf.id, !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
+        if !erasures.isEmpty { visible.ink?.removeAll { erasures.contains($0.id) } }
         if textPage == leaf.id, var active = activeText {
             active.text = ""
             visible.setText(active)
@@ -805,6 +905,41 @@ struct Editor: View {
         leaf.ink?.append(mark)
         commitInk(leaf, at: index)
         considerMath(on: sheet(at: index))
+    }
+
+    private func addCanvasMark(_ mark: Mark) {
+        let parts = mark.canvasParts()
+        guard !parts.isEmpty else { return }
+        let edits = canvasEdits(placing: parts)
+        #if os(macOS)
+        if let (leaf, _) = edits.first, parts.count == 1, let (_, part) = parts.first, isGraphTap(part, on: leaf) { return }
+        #endif
+        commitCanvas(edits)
+        if let (_, leaf) = edits.first, edits.count == 1 { considerMath(on: leaf) } else { cancelMath() }
+    }
+
+    private func canvasEdits(placing parts: [(CanvasTile, Mark)], replacing ids: Set<UUID> = []) -> [(Leaf, Leaf)] {
+        let indices = canvasIndices
+        let additions = Dictionary(grouping: parts, by: \.0)
+        var touched = Set(additions.keys)
+        if !ids.isEmpty {
+            for (tile, index) in indices where index < book.pages.count {
+                if book.pages[index].ink?.contains(where: { ids.contains($0.id) }) == true { touched.insert(tile) }
+            }
+        }
+        return touched.sorted { ($0.row, $0.column) < ($1.row, $1.column) }.map { tile in
+            let original: Leaf
+            if let index = indices[tile] {
+                original = index < book.pages.count ? book.pages[index] : canvasDrafts[index - book.pages.count]
+            } else {
+                original = Leaf(stock: .dots, canvasTile: tile)
+            }
+            var edited = original
+            let remaining = (edited.ink ?? []).filter { !ids.contains($0.id) }
+            edited.ink = remaining + (additions[tile] ?? []).map(\.1)
+            edited.trackMathEdit(from: original)
+            return (original, edited)
+        }
     }
 
     private func cancelMath() {
@@ -1015,6 +1150,20 @@ struct Editor: View {
               let index = sheetIndex(id: selectionPage) else { return }
         cancelMath()
         var next = sheet(at: index)
+        if scrollMode == .canvas, let tile = canvasIndices.first(where: { $0.value == index })?.key {
+            let corner = tile.paperOrigin
+            let translation = CGSize(width: corner.x + offset.width, height: corner.y + offset.height)
+            let marks = (next.ink ?? []).filter { selectedInk.contains($0.id) }
+            let parts = marks.flatMap { $0.translated(by: translation).canvasParts() }
+            guard !parts.isEmpty else { return }
+            let edits = canvasEdits(placing: parts, replacing: selectedInk)
+            commitCanvas(edits)
+            if let owner = edits.map(\.1).first(where: { $0.ink?.contains(where: { selectedInk.contains($0.id) }) == true }),
+               !parts.contains(where: { $0.0 == tile }) {
+                selectionPage = owner.id
+            }
+            return
+        }
         next.ink = next.ink?.map { selectedInk.contains($0.id) ? $0.translated(by: offset) : $0 }
         commitInk(next, at: index)
     }
@@ -1043,16 +1192,44 @@ struct Editor: View {
     }
 
     private func commitInk(_ edited: Leaf, at index: Int) {
+        let original = sheet(at: index)
         var next = edited
-        next.trackMathEdit(from: sheet(at: index))
-        commit(next, at: index)
+        next.trackMathEdit(from: original)
+        let removed = Set((original.ink ?? []).map(\.id)).subtracting((next.ink ?? []).map(\.id))
+        let neighbors = removed.isEmpty ? [] : book.pages.compactMap { leaf -> (Leaf, Leaf)? in
+            guard leaf.id != next.id, let marks = leaf.ink, marks.contains(where: { removed.contains($0.id) }) else { return nil }
+            var changed = leaf
+            changed.ink?.removeAll { removed.contains($0.id) }
+            changed.trackMathEdit(from: leaf)
+            return (leaf, changed)
+        }
+        if neighbors.isEmpty { commit(next, at: index) }
+        else { commitCanvas([(original, next)] + neighbors) }
+    }
+
+    private func commitCanvas(_ edits: [(before: Leaf, after: Leaf)]) {
+        let focus = page.id
+        var updated = book
+        for (_, leaf) in edits {
+            if let index = updated.pages.firstIndex(where: { $0.id == leaf.id }) { updated.pages[index] = leaf }
+            else { updated.pages.append(leaf) }
+        }
+        rememberEdit(edits.map(\.before))
+        let touched = Set(edits.map { $0.after.id })
+        canvasDrafts.removeAll { touched.contains($0.id) }
+        book = updated
+        pageIndex = sheetIndex(id: focus) ?? 0
+    }
+
+    private func rememberEdit(_ previous: [Leaf]) {
+        if undoStack.count >= 60 { undoStack.removeFirst() }
+        undoStack.append(previous)
+        redoStack = []
     }
 
     private func commit(_ next: Leaf, at index: Int? = nil) {
         let index = index ?? pageIndex
-        if undoStack.count >= 60 { undoStack.removeFirst() }
-        undoStack.append(sheet(at: index))
-        redoStack = []
+        rememberEdit([sheet(at: index)])
         if index < book.pages.count {
             book.pages[index] = next
         } else if scrollMode == .canvas {
@@ -1074,20 +1251,28 @@ struct Editor: View {
 
     private func undo() {
         cancelMath()
-        guard let previous = undoStack.popLast(),
-              let index = book.pages.firstIndex(where: { $0.id == previous.id }) else { return }
-        redoStack.append(book.pages[index])
-        book.pages[index] = previous
-        revealEdit(at: index)
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(restore(previous))
     }
 
     private func redo() {
         cancelMath()
-        guard let next = redoStack.popLast(),
-              let index = book.pages.firstIndex(where: { $0.id == next.id }) else { return }
-        undoStack.append(book.pages[index])
-        book.pages[index] = next
-        revealEdit(at: index)
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(restore(next))
+    }
+
+    private func restore(_ leaves: [Leaf]) -> [Leaf] {
+        var updated = book
+        var replaced: [Leaf] = []
+        for leaf in leaves {
+            guard let index = updated.pages.firstIndex(where: { $0.id == leaf.id }) else { continue }
+            replaced.append(updated.pages[index])
+            updated.pages[index] = leaf
+        }
+        book = updated
+        if leaves.count == 1, let index = sheetIndex(id: leaves.first?.id) { revealEdit(at: index) }
+        else { endText(); clearSelection() }
+        return replaced
     }
 
     private func revealEdit(at index: Int) {

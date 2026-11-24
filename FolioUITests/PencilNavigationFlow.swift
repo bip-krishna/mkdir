@@ -147,14 +147,66 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertTrue(app.buttons["Pen"].isSelected)
     }
 
-    private func assertCobaltInkVisible(in app: XCUIApplication, _ phase: String) throws {
+    func testOneStrokeCrossesTheFreeCanvasSeamAndUndoesTogether() throws {
+        let app = try notebook()
+        app.buttons["Page settings"].tap()
+        app.descendants(matching: .any)["Free canvas"].firstMatch.tap()
+        let first = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        app.buttons["brushOptions"].tap()
+        app.buttons["inkColor-cobalt"].tap()
+        app.buttons["inkWidth-broad"].tap()
+        app.buttons["doneInkOptions"].tap()
+        app.buttons["Hand"].tap()
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.58))
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.58))
+        right.press(forDuration: 0.05, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.1)
+        app.buttons["Pen"].tap()
+
+        let window = app.windows.firstMatch.frame
+        let seam = (first.frame.maxX - window.minX) / window.width
+        XCTAssertGreaterThan(seam, 0.29)
+        XCTAssertLessThan(seam, 0.82)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: seam - 0.10, dy: 0.57))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: seam + 0.10, dy: 0.57))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let second = app.descendants(matching: .any)["pageCanvas-2"].firstMatch
+        XCTAssertEqual(first.label, "Drawing surface, 1 stroke")
+        XCTAssertEqual(second.label, "Drawing surface, 1 stroke")
+        try assertCobaltInkVisible(in: app, "on the left of the seam",
+                                   region: CGRect(x: seam - 0.08, y: 0.54, width: 0.06, height: 0.06))
+        try assertCobaltInkVisible(in: app, "on the right of the seam",
+                                   region: CGRect(x: seam + 0.02, y: 0.54, width: 0.06, height: 0.06))
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(first.label, "Drawing surface, 0 strokes")
+        XCTAssertEqual(second.label, "Drawing surface, 0 strokes")
+        app.buttons["Redo"].tap()
+        XCTAssertEqual(first.label, "Drawing surface, 1 stroke")
+        XCTAssertEqual(second.label, "Drawing surface, 1 stroke")
+        app.buttons["Erase"].tap()
+        end.tap()
+        app.buttons["Pen"].tap()
+        XCTAssertEqual(first.label, "Drawing surface, 0 strokes")
+        XCTAssertEqual(second.label, "Drawing surface, 0 strokes")
+        app.buttons["Undo"].tap()
+        app.buttons["Notebooks"].tap()
+        app.descendants(matching: .any)["book-pencil studies"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Free canvas"].waitForExistence(timeout: 5))
+        app.buttons["Page 2"].tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertEqual(second.label, "Drawing surface, 1 stroke")
+    }
+
+    private func assertCobaltInkVisible(in app: XCUIApplication, _ phase: String,
+                                       region: CGRect = CGRect(x: 0.27, y: 0.29, width: 0.63, height: 0.44)) throws {
         let shot = app.screenshot()
         let image = try XCTUnwrap(shot.image.cgImage)
         // Sample the paper around the stroke, clear of the toolbar and notebook rail.
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
-        let region = CGRect(x: width * 0.27, y: height * 0.29, width: width * 0.63, height: height * 0.44)
-        let crop = try XCTUnwrap(image.cropping(to: region.integral))
+        let pixelsRegion = CGRect(x: width * region.minX, y: height * region.minY,
+                                  width: width * region.width, height: height * region.height)
+        let crop = try XCTUnwrap(image.cropping(to: pixelsRegion.integral))
         let side = 128
         let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
                                               bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),

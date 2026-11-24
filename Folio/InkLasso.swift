@@ -62,6 +62,7 @@ struct InkLasso: View {
     let pageSize: CGSize
     let scale: CGFloat
     let pencilOnly: Bool
+    var freeCanvas = false
     @Binding var selected: Set<UUID>
     let move: (CGSize) -> Void
 
@@ -71,7 +72,7 @@ struct InkLasso: View {
 
     var body: some View {
         let selection = marks.filter { selected.contains($0.id) }
-        let bounds = InkSelection.bounds(of: selection)
+        let bounds = InkSelection.bounds(of: selection).intersection(CGRect(origin: .zero, size: pageSize))
         let touchBounds = bounds.insetBy(dx: -8 / scale, dy: -8 / scale)
         Canvas { context, _ in
             context.scaleBy(x: scale, y: scale)
@@ -104,7 +105,7 @@ struct InkLasso: View {
                     if startPoint == nil { startPoint = start }
                     if touchBounds.contains(start) {
                         let proposed = CGSize(width: point.x - start.x, height: point.y - start.y)
-                        translation = InkSelection.translation(proposed, for: bounds, in: pageSize)
+                        translation = freeCanvas ? proposed : InkSelection.translation(proposed, for: bounds, in: pageSize)
                     } else if let last = trace.last {
                         if hypot(point.x - last.x, point.y - last.y) * scale >= 2 { trace.append(point) }
                     } else {
