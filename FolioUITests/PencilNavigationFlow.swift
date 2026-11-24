@@ -110,8 +110,17 @@ final class PencilNavigationFlow: XCTestCase {
         app.descendants(matching: .any)["Free canvas"].firstMatch.tap()
         let tile = app.descendants(matching: .any)["pageCanvas-1"].firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        app.buttons["brushOptions"].tap()
+        app.buttons["inkColor-cobalt"].tap()
+        app.buttons["inkWidth-broad"].tap()
+        app.buttons["doneInkOptions"].tap()
+        let strokeStart = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.47))
+        let strokeEnd = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.53))
+        strokeStart.press(forDuration: 0.06, thenDragTo: strokeEnd)
+        XCTAssertEqual(tile.label, "Drawing surface, 1 stroke")
         app.buttons["Page settings"].tap()
         app.descendants(matching: .any)["Write with Apple Pencil"].firstMatch.tap()
+        try assertCobaltInkVisible(in: app, "before pinching")
 
         let scroll = app.scrollViews.firstMatch
         let focus = CGPoint(x: tile.frame.midX, y: tile.frame.midY)
@@ -128,11 +137,40 @@ final class PencilNavigationFlow: XCTestCase {
         XCTAssertGreaterThan(closer.width, start.width * 1.15)
         XCTAssertEqual(location(on: closer).x, anchor.x, accuracy: 0.09)
         XCTAssertEqual(location(on: closer).y, anchor.y, accuracy: 0.09)
+        try assertCobaltInkVisible(in: app, "after zooming in")
         tile.pinch(withScale: 0.68, velocity: -1.3)
         XCTAssertLessThan(tile.frame.width, closer.width * 0.96)
         XCTAssertEqual(location(on: tile.frame).x, anchor.x, accuracy: 0.09)
         XCTAssertEqual(location(on: tile.frame).y, anchor.y, accuracy: 0.09)
+        try assertCobaltInkVisible(in: app, "after zooming out")
+        XCTAssertEqual(tile.label, "Drawing surface, 1 stroke")
         XCTAssertTrue(app.buttons["Pen"].isSelected)
+    }
+
+    private func assertCobaltInkVisible(in app: XCUIApplication, _ phase: String) throws {
+        let shot = app.screenshot()
+        let image = try XCTUnwrap(shot.image.cgImage)
+        // Sample the paper around the stroke, clear of the toolbar and notebook rail.
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let region = CGRect(x: width * 0.27, y: height * 0.29, width: width * 0.63, height: height * 0.44)
+        let crop = try XCTUnwrap(image.cropping(to: region.integral))
+        let side = 128
+        let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                              bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let containsInk = stride(from: 0, to: side * side * 4, by: 4).contains { offset in
+            let blue = Int(pixels[offset + 2])
+            return blue > 130 && blue - Int(pixels[offset]) > 70 && blue - Int(pixels[offset + 1]) > 42
+        }
+        if !containsInk {
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = "Missing visible ink " + phase
+            add(attachment)
+        }
+        XCTAssertTrue(containsInk, "The cobalt stroke should be visible " + phase)
     }
 
     func testEndlessPaperExtendsAndOnlySavesEditedSpace() throws {

@@ -41,10 +41,11 @@ extension PKStroke {
 }
 
 enum PencilArtwork {
-    // Preserve the native ink appearance in previews and exports. Tile large bounds
-    // so a diagonal stroke across a large imported PDF cannot allocate a page-sized bitmap.
-    static func draw(_ drawing: PKDrawing, in ctx: CGContext, scale requestedScale: CGFloat? = nil) {
-        let rect = drawing.bounds.intersection(ctx.boundingBoxOfClipPath).integral
+    // The SwiftUI context can report a viewport-sized clip at the page origin
+    // even when zoom has moved the viewport elsewhere. Its callers pass page bounds.
+    // Tile large drawings to bound the size of each PencilKit bitmap.
+    static func draw(_ drawing: PKDrawing, in ctx: CGContext, scale requestedScale: CGFloat? = nil, within bounds: CGRect? = nil) {
+        let rect = drawing.bounds.intersection(bounds ?? ctx.boundingBoxOfClipPath).integral
         guard !rect.isNull, !rect.isEmpty, !rect.isInfinite else { return }
         let scale = min(8, max(0.25, requestedScale ?? hypot(ctx.ctm.a, ctx.ctm.b)))
         let side = max(1, floor(1536 / scale))

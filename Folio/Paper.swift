@@ -154,7 +154,7 @@ enum Paper {
         var native: [PKStroke] = []
         func flushDrawing() {
             guard !native.isEmpty else { return }
-            PencilArtwork.draw(PKDrawing(strokes: native), in: ctx, scale: inkScale)
+            PencilArtwork.draw(PKDrawing(strokes: native), in: ctx, scale: inkScale, within: rect)
             native.removeAll(keepingCapacity: true)
         }
         for mark in page.ink ?? [] {
@@ -221,7 +221,8 @@ struct WritingPage: View {
                     Canvas { canvas, size in
                         canvas.withCGContext { ctx in
                             ctx.scaleBy(x: size.width / page.size.width, y: size.height / page.size.height)
-                            PencilArtwork.draw(PKDrawing(strokes: strokes), in: ctx)
+                            PencilArtwork.draw(PKDrawing(strokes: strokes), in: ctx,
+                                               within: CGRect(origin: .zero, size: page.size))
                         }
                     }
                     .allowsHitTesting(false)
